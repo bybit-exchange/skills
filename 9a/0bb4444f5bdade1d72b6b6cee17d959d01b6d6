@@ -1,0 +1,33 @@
+.claude-plugin/plugin.json
+  s_15e0a0b99edd49::t_03ba66ce88dd2e 5
+README.md
+  s_15e0a0b99edd49::t_03ba66ce88dd2e 5
+SKILL.md
+  s_15e0a0b99edd49::t_117083202dfa9b 5,7,30,40,276,280,308-309,316-317,335,377,435,457
+VERSION
+  s_15e0a0b99edd49::t_ab960cb7cb8735 1
+modules/account.md
+  s_15e0a0b99edd49::t_b9080766389033 536-537
+modules/activity.md
+  s_15e0a0b99edd49::t_083c7bafbb7673 5,15-17,68-79,95-100
+modules/advanced.md
+  s_15e0a0b99edd49::t_51a0865508a8da 212,220,222
+modules/card.md
+  s_15e0a0b99edd49::t_f505f2d351d2b1 7-9,20-21,25-50,84-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2-bit.2+419f699",
+  "base_commit_sha": "9a0bb4444f5bdade1d72b6b6cee17d959d01b6d6",
+  "prompts": {},
+  "sessions": {
+    "s_15e0a0b99edd49": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a1f7c1-7520-7b01-a317-798fb9bf30af",
+        "model": "unknown"
+      },
+      "human_author": "paul.yang <paul.yang@bybit.com>"
+    }
+  }
+}
