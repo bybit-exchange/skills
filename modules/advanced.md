@@ -209,21 +209,17 @@ Error codes: `148001` currency not supported for flexible loan · `148002` amoun
 | Amend Order | `/v5/spread/order/amend` | POST | symbol | orderId, orderLinkId, qty, price | linear |
 | Cancel Order | `/v5/spread/order/cancel` | POST | — | orderId, orderLinkId | linear |
 | Cancel All Orders | `/v5/spread/order/cancel-all` | POST | — | symbol, cancelAll | linear |
-| Get Open Orders | `/v5/spread/order/realtime` | GET | — | symbol, baseCoin, orderId, limit, cursor | linear |
+| Get Open Orders | `/v5/spread/order/realtime` | GET | — | symbol, baseCoin, orderId, orderLinkId, limit, cursor | linear |
 | Order History | `/v5/spread/order/history` | GET | — | symbol, baseCoin, orderId, startTime, endTime, limit, cursor | linear |
 | Execution History | `/v5/spread/execution/list` | GET | — | symbol, orderId, startTime, endTime, limit, cursor | linear |
 | Instruments Info | `/v5/spread/instrument` | GET | — | symbol, baseCoin, limit, cursor | linear |
 | Orderbook | `/v5/spread/orderbook` | GET | symbol, limit | — | linear |
 | Tickers | `/v5/spread/tickers` | GET | symbol | — | linear |
 | Recent Trades | `/v5/spread/recent-trade` | GET | symbol | limit | linear |
-| Max Qty (Wallet Balance) | `/v5/spread/max-qty` | GET | symbol, side, orderPrice | — | linear |
 
-### Spread Trade — Max Qty Notes
+### Spread Trade — Open Orders
 
-- **Purpose**: Query the spread wallet available balance (`ab`) for a given symbol and side before placing an order. Use this to validate order size against available funds.
-- **`side` enum**: `1` = Buy, `2` = Sell
-- **`ab` field**: Returned available balance is truncated to 8 decimal places (not rounded).
-- **Typical flow**: Call `/v5/spread/max-qty` with the target `symbol`, `side`, and intended `orderPrice` → use the returned `ab` to determine the maximum allowable qty → then call `/v5/spread/order/create`.
+- All query parameters are optional. `limit`: `1`–`50` (default `20`); use `nextPageCursor` for pagination. Returns unfilled or partially filled orders and may be delayed during extreme market volatility. The active DBU Spread Trading contract continues to support this query.
 
 ---
 
@@ -255,4 +251,3 @@ Error codes: `148001` currency not supported for flexible loan · `148002` amoun
 
 * **direction** (collateral adjust): `ADD` | `REDUCE`
 * **cancelType**: `CancelByUser` | `CancelByReduceOnly` | `CancelByPrepareLiq` | `CancelByPrepareAdl` | `CancelByAdmin` | `CancelBySettle` | `CancelByTpSlTsClear` | `CancelBySmp` | `CancelByDCP`
-* **spread side** (max-qty): `1` = Buy | `2` = Sell
