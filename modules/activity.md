@@ -43,7 +43,7 @@ Spot-X campaign activities: **Launchpool** (stake coins to earn new-token reward
 - `status` is **required**: `0` Upcoming, `1` Ongoing, `2` Ended. Results sorted newest-first.
 - Cursor-based pagination: pass the previous response's `nextPageCursor` as `cursor`. Empty-string `nextPageCursor` means last page. `limit` default `10`, max `10`.
 - Only online/released main-site public activities are returned.
-- Launchpool items include a `pools[]` array (per-pool `stakeCoin`, `apr`, `totalStakedAmount`, `participantCount`).
+- Launchpool items include a `pools[]` array (per-pool `poolId`, `stakeCoin`, `apr`, `totalStakedAmount`, `participantCount`). **`pools[].poolId` is the unique pool code**: pass that value as **`stakePoolCode`** to stake-info, stake, or unstake; do not send a `poolId` request field or substitute the activity's project ID.
 - Token Splash: `registrationStartTime` = min(non-zero `signUpBeginTime`, `tradeSignUpBeginTime`); `activityEndTime` = max(`announceTime`, `tradeAnnounceTime`).
 
 ### Puzzle Project Detail (`/v5/spot-x/puzzle/project/detail`)
