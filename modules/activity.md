@@ -2,7 +2,7 @@
 
 > This module is loaded on-demand by the Bybit Trading Skill.
 
-Spot-X campaign activities: **Launchpool** (stake coins to earn new-token rewards), **Puzzle**, and **Token Splash** (deposit / trade tasks for rewards). Project-list endpoints and Puzzle project detail are public (no authentication); authentication optionally adds registration-time information to Puzzle detail, while user-specific endpoints require API key authentication. All endpoints here are **read-only queries** — this module browses activities and reports a user's participation; it does not register, stake, or redeem.
+Spot-X campaign activities: **Launchpool** (stake coins to earn new-token rewards), **Puzzle**, and **Token Splash** (deposit / trade tasks for rewards). Project-list endpoints and Puzzle project detail are public (no authentication); authentication optionally adds registration-time information to Puzzle detail, while user-specific endpoints require API key authentication. Launchpool `user/stake` and `user/unstake` are **write operations**; on Mainnet, follow SKILL.md's Structured Operation Confirmation and wait for human `CONFIRM`. All other endpoints here are read-only queries, including the POST activity-log and history queries.
 
 ## API Reference
 
@@ -12,6 +12,9 @@ Spot-X campaign activities: **Launchpool** (stake coins to earn new-token reward
 |----------|------|--------|----------------|-----------------|------------|
 | Project List | `/v5/spot-x/launchpool/project/list` | GET | status | activityCoin, projectId, cursor, limit | — |
 | User Current Staking | `/v5/spot-x/launchpool/user/current-staking` | GET | — | — | — |
+| User Stake Info | `/v5/spot-x/launchpool/user/stake-info` | GET | stakePoolCode | — | — |
+| Stake | `/v5/spot-x/launchpool/user/stake` | POST | stakePoolCode, stakeAmount, stakeCoin | — | — |
+| Unstake | `/v5/spot-x/launchpool/user/unstake` | POST | stakePoolCode, stakeAmount, stakeCoin | — | — |
 | User Activity Log | `/v5/spot-x/launchpool/user/activity-log` | POST | — | stakeCoin, type, status, startTime, endTime, pageSize, current | — |
 | User History | `/v5/spot-x/launchpool/user/history` | POST | — | stakeCoin, rewardCoin, startTime, endTime, pageSize, current | — |
 
@@ -40,7 +43,7 @@ Spot-X campaign activities: **Launchpool** (stake coins to earn new-token reward
 - `status` is **required**: `0` Upcoming, `1` Ongoing, `2` Ended. Results sorted newest-first.
 - Cursor-based pagination: pass the previous response's `nextPageCursor` as `cursor`. Empty-string `nextPageCursor` means last page. `limit` default `10`, max `10`.
 - Only online/released main-site public activities are returned.
-- Launchpool items include a `pools[]` array (per-pool `stakeCoin`, `apr`, `totalStakedAmount`, `participantCount`).
+- Launchpool items include a `pools[]` array (per-pool `poolId`, `stakeCoin`, `apr`, `totalStakedAmount`, `participantCount`). **`pools[].poolId` is the unique pool code**: pass that value as **`stakePoolCode`** to stake-info, stake, or unstake; do not send a `poolId` request field or substitute the activity's project ID.
 - Token Splash: `registrationStartTime` = min(non-zero `signUpBeginTime`, `tradeSignUpBeginTime`); `activityEndTime` = max(`announceTime`, `tradeAnnounceTime`).
 
 ### Puzzle Project Detail (`/v5/spot-x/puzzle/project/detail`)
@@ -62,6 +65,18 @@ Spot-X campaign activities: **Launchpool** (stake coins to earn new-token reward
 ### Launchpool User Current Staking (`/v5/spot-x/launchpool/user/current-staking`)
 - No parameters. Returns a USD portfolio summary (`totalInvestmentUsd`, `totalEarningsUsd`, `todayEarningsUsd`) plus up to **30** positions (no pagination). Each position: `stakeCoin`, `rewardCoin`, `stakeAmount`, `totalReward`, `autoRedeemDate`.
 
+### Launchpool User Stake Info (`/v5/spot-x/launchpool/user/stake-info`)
+- Authenticated read-only GET with required string `stakePoolCode`; do not send a user ID. `result` describes the pool's staking configuration, authenticated user's position, and applicable rights.
+- Preserve decimal strings for amounts, APRs, and additional percentages. `apr` / `aprVip` are regular / VIP APRs; `vipAdd` is the configured VIP staking weight. `position` includes existing and in-process stakes and is not necessarily the amount immediately redeemable. `totalAmount` is asynchronously aggregated pool data; `availableStakeAmount` is remaining **pool** staking capacity, not the user's wallet balance. `returnCoin` is the reward coin; `earnApr=""` means the flexible-savings yield is unavailable.
+- Regular limits: `minStakeAmount` / `maxStakeAmount`; VIP: `vipMinAmount` / `vipMaxAmount` / `vipPercent`; new user: `newUserMinAmount` / `newUserMaxAmount` / `newUserPercent` / `newUserValidateDays`; new VIP: `newVipMinAmount` / `newVipMaxAmount` / `newVipPercent` / `newVipValidateDays`. Benefit durations are days. `useNewUserFunction` and `useNewVipFunction`: `0` disabled | `1` enabled. `userRoles`: `1` regular | `2` VIP | `3` new user | `4` new VIP.
+- Distinguish benefit visibility (`showNewUserRightBox`, `showNewVipRightBox`) from selection (`selectedNewUserRightBox`, **`selectedNewVIPRightBox`**). Querying does not select or change benefits. `stakeBeginTime` / `stakeEndTime` are integer Unix milliseconds; `openWarmingUpPledge`: `0` disabled | `1` enabled pre-start staking. `poolTag`: `0` regular | `1` VIP activity. `loanNewUser` describes loan-pool eligibility; nullable `loanNewUserExclusiveDays` is its duration in days. `maxStakeLimit` and `dailyIncomeAmt` are EU-site pool maximum and daily return fields. Do not infer guaranteed returns or unrestricted staking from configuration alone.
+
+### Launchpool Stake / Unstake (`/v5/spot-x/launchpool/user/stake`, `/v5/spot-x/launchpool/user/unstake`)
+- Both are authenticated POST writes with a required JSON body. `stakePoolCode` and `stakeCoin` must be nonblank strings. `stakeAmount` must be a positive plain decimal **JSON string**, with at most 18 integer digits and 8 fractional digits; reject zero, signs, exponent notation, and extra fractional digits. Do not convert it through a JavaScript Number. The authenticated user comes from the gateway, not a body UID.
+- Stake using the target pool's code and staking coin, respecting its applicable staking limits and capacity. Unstake uses the same field names for the **redemption amount**; the coin must match the pool's stake coin (case-insensitive). Redemption cannot exceed the available position after pending redemptions, and the pool's minimum redemption amount and redemption window apply. Do not treat `position` alone as immediately redeemable or invent an undocumented redemption minimum.
+- On Mainnet, the confirmation card must identify stake versus redemption, `stakePoolCode`, `stakeCoin`, and the exact `stakeAmount`. Present the card first using known/cached information; after human `CONFIRM`, recheck pool information and relevant balance/position restrictions before submitting. If parameters need changing, show a new card and wait for a fresh `CONFIRM`. One confirmation authorizes one operation.
+- Check `retCode` **and** Boolean `result`. `retCode=0` with `result=true` means the stake request was accepted or the redemption order recorded. Redemption processing may continue asynchronously; re-query stake-info and the existing activity log before reporting completion or returned funds. A null/false result or nonzero `retCode` is not success. These new contracts do not establish numeric endpoint-specific error codes or rate limits; do not invent them.
+
 ### Launchpool User Activity Log (`/v5/spot-x/launchpool/user/activity-log`)
 - Page-based pagination: `current` (page, default `1`, max `100`) + `pageSize` (default `10`, max `10`).
 - `startTime` and `endTime` must be provided **together** (both or neither), each a 13-digit ms timestamp string.
@@ -76,6 +91,12 @@ Spot-X campaign activities: **Launchpool** (stake coins to earn new-token reward
 - Returns only activities the user has registered for, that are trade-task type, and that have not yet reached announcement time (rewards not yet distributed). Deposit-only tasks are excluded.
 - In `tradeTask`, `tradeRequiredAmount` and `tradedAmount` are trade values measured in the stablecoin named by `tradeUnit` (for example, `500` and `300` USDT). `tradeToken` identifies the token counted by the task (for example, BTC); for an on-chain task it is the activity token ID, and otherwise it is the configured trade token. Do not interpret `tradeUnit` as the traded token.
 - `tradeTask.estimatedRewardAmount` = `min(tradedAmount / tradeRequiredAmount, 1) × maxRewardAmount`, truncated to 4 decimals.
+
+## Scenario: Stake or Redeem a Launchpool Position
+
+User might say: "stake 100 USDT in this Launchpool", "redeem my Launchpool stake", "show this pool's staking limits".
+
+For a read-only pool inspection, call `GET /v5/spot-x/launchpool/user/stake-info?stakePoolCode=<pool-code>` and report the applicable limits, APR, reward coin, position, and benefit selections after checking `retCode`. For a write, obtain the actual pool code, stake coin, and exact amount; do not invent a pool code or silently redeem the entire position. On Mainnet, show the confirmation card first, then after `CONFIRM` perform the checks described above and submit exactly one stake or unstake JSON body. Report acceptance separately from completion and use stake-info/activity-log to follow the result. Testnet follows SKILL.md's environment rules.
 
 ## Scenario: Inspect Puzzle Task Rules
 
