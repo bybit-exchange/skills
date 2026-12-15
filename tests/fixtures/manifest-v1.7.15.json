@@ -1,0 +1,21 @@
+{
+  "version": "1.7.15",
+  "files": {
+    "SKILL.md": "sha256:3eda748d10bd940d5d371b9771355ca091fca08ae992c477b42760594a0d4939",
+    "modules/account.md": "sha256:20fdddd4f98bfd1fca23a495997759d2b45e369da2c1a74b05c219882cde3efd",
+    "modules/activity.md": "sha256:e7bb0865ab08b8a6fbe42be585f41f4f99aabb8874a3a563620a1514edac8fab",
+    "modules/advanced.md": "sha256:2150f105ea72f9ee08c53e75585412407af535075ff60cccd9e5d6c75b93e9b7",
+    "modules/alpha-trade.md": "sha256:04f56eeb73bdcff035b4aeb176719cecb67e3c16afaffbe6f48bbeec3114f141",
+    "modules/card.md": "sha256:e553261fa41fb72900f199b2f71c1c86f0d672375e9854641605d681ada7ce47",
+    "modules/copy-trading.md": "sha256:52086b93b6fb061a1c0e32e04d64bd30964a990ff7d0e85e518ad84648732553",
+    "modules/derivatives.md": "sha256:1b42d9d92adcf66c4d6af89b2585b0f430b4eef3f60072e8a268866409e2faf8",
+    "modules/earn.md": "sha256:b4412af0261cb9d7ef189da4d9985635916b7b089e6999f0a8d32f49b82bc0e7",
+    "modules/fiat.md": "sha256:0eed776f6f2687369b7a03770ef65ed6969bdedb0102c9f54c6eb50810acd225",
+    "modules/market.md": "sha256:1d60f0d3ed311c76dcc96377c5c8d0028f8741c6b25d7285bef93cd63fa8148e",
+    "modules/oauth.md": "sha256:b3b0e41b5abd5fd31dc3c40fcb0b8ee7b4356ece693ef3018390ccf6cc2aab64",
+    "modules/spot.md": "sha256:44d7f45ec76c7adc2987e7ea3b021211c8d4f4233962c6c6f8dcc78fcf40e7a1",
+    "modules/strategy.md": "sha256:88ce71af6626839a33e3a4420e95c4810c3d4bb614addcecfc6cf0c930a60b58",
+    "modules/tradfi.md": "sha256:0138a4f51be0b03620caa54f5bfba9732fde58347c3ed5f1d1914b067210a2a9",
+    "modules/trading-bot.md": "sha256:e278af58f2aa4cdd021e8e30e183f6615d0164ce5c20182b225db0bc6353ab6a"
+  }
+}
