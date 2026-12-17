@@ -1,0 +1,384 @@
+{
+  "version": "1.7.15",
+  "spec_commit": "e3cb853cbf16ef0ac10c72534ccba71f766f3a61",
+  "public_docs_commit": "93e148eef9d57f8a1e03cea593e5acc47acba588",
+  "target_environment_verified": false,
+  "endpoints": [
+    {
+      "source": "BBU/fixed_loan/common-adjust-ltv.yaml",
+      "source_sha256": "03ac58a9b9c5ddada904c51fa25844b135d5287afcc056eb786ef6d7799d996e",
+      "path": "/v5/crypto-loan-common/adjust-ltv",
+      "method": "POST",
+      "required": [
+        "currency",
+        "amount",
+        "direction"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/common-adjustment-history.yaml",
+      "source_sha256": "5fc3e56515f578942d83816f06b612b1d391a91ff1fd563eca73e5be9bd79dd4",
+      "path": "/v5/crypto-loan-common/adjustment-history",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId",
+        "adjustId",
+        "collateralCurrency",
+        "limit",
+        "cursor"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/common-loan-position-list.yaml",
+      "source_sha256": "36cae1edb29a74ad0662aeed849dc50cf65430e70a95269e7dfdb2e660a6acc6",
+      "path": "/v5/crypto-loan-common/loan-position-list",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/common-loan-position.yaml",
+      "source_sha256": "251365139b867e1de92bf6eee99934206389b436562ab6b9f25158ae503286c9",
+      "path": "/v5/crypto-loan-common/loan-position",
+      "method": "POST",
+      "required": [],
+      "optional": [
+        "positionId",
+        "mode",
+        "alias"
+      ],
+      "required_alternatives": [
+        {
+          "required": [
+            "mode"
+          ]
+        },
+        {
+          "required": [
+            "positionId"
+          ]
+        }
+      ]
+    },
+    {
+      "source": "BBU/fixed_loan/common-max-collateral-amount.yaml",
+      "source_sha256": "7ec75c3cc8a87bac74475a03284de6e4fa867ad62383035684e28a89c9d7ca77",
+      "path": "/v5/crypto-loan-common/max-collateral-amount",
+      "method": "GET",
+      "required": [
+        "currency"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/common-max-loan.yaml",
+      "source_sha256": "ebbff0f8651d6bb5a199e89e93b152b95b7e725158ab447ff7a40ed3b8c17487",
+      "path": "/v5/crypto-loan-common/max-loan",
+      "method": "POST",
+      "required": [
+        "currency",
+        "collateralList"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/common-position.yaml",
+      "source_sha256": "ec21de3b4a57ac1a3b2b0d8cead2c6fe29c6e3a339dc870db2d58d9e0553d16f",
+      "path": "/v5/crypto-loan-common/position",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/common-supply-position.yaml",
+      "source_sha256": "97796c8ba4f65e9f84588079b1678aa30efba83befa74177c9748a9514063cb6",
+      "path": "/v5/crypto-loan-common/supply-position",
+      "method": "GET",
+      "required": [],
+      "optional": [],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-borrow-contract-info.yaml",
+      "source_sha256": "32e3542e22b353e877bbd0bff2e2838536e69e4b1b3165706afc48d57c9f4ee6",
+      "path": "/v5/crypto-loan-fixed/borrow-contract-info",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId",
+        "orderId",
+        "loanId",
+        "orderCurrency",
+        "term",
+        "limit",
+        "cursor"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-borrow-order-info.yaml",
+      "source_sha256": "251d53950ee36cc94eeb1affb21e859f3811dd357bcb14742b7f753e7089e38a",
+      "path": "/v5/crypto-loan-fixed/borrow-order-info",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId",
+        "orderId",
+        "orderCurrency",
+        "state",
+        "term",
+        "limit",
+        "cursor"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-borrow.yaml",
+      "source_sha256": "9e3bc20888bc74d7ee83526c195d28975ca22779b3c135b1f0de547f229517c2",
+      "path": "/v5/crypto-loan-fixed/borrow",
+      "method": "POST",
+      "required": [
+        "orderCurrency",
+        "orderAmount",
+        "annualRate",
+        "term",
+        "collateralList"
+      ],
+      "optional": [
+        "positionId",
+        "autoRepay",
+        "repayType",
+        "strategyType"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-fully-repay.yaml",
+      "source_sha256": "638a448d3304de82301a42f17eb7000cd845da3b9a26b51ad486cfa4325e727d",
+      "path": "/v5/crypto-loan-fixed/fully-repay",
+      "method": "POST",
+      "required": [
+        "loanId",
+        "loanCurrency"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-renew.yaml",
+      "source_sha256": "7f30e8884e19c129db6330045b8a10cdf9a908bb2f2409c8365c962a8b433ebd",
+      "path": "/v5/crypto-loan-fixed/renew",
+      "method": "POST",
+      "required": [
+        "loanId",
+        "collateralList"
+      ],
+      "optional": [],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-repay-collateral.yaml",
+      "source_sha256": "7c63b7e73de410004dfd770589c6446e512e91e2006e02294b37f4eb1bf595b4",
+      "path": "/v5/crypto-loan-fixed/repay-collateral",
+      "method": "POST",
+      "required": [
+        "loanId",
+        "loanCurrency",
+        "collateralCoin",
+        "amount"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-repayment-history.yaml",
+      "source_sha256": "e8d2d39cd79333a3b8cf20788c7b8fd9bd3625b3d038753b9c5b369221de5cde",
+      "path": "/v5/crypto-loan-fixed/repayment-history",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId",
+        "repayId",
+        "loanCurrency",
+        "limit",
+        "cursor"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/fixed-supply.yaml",
+      "source_sha256": "924e47985e81e85aec8bab6611a246852780bb57a056d158324f28f4c8a9c821",
+      "path": "/v5/crypto-loan-fixed/supply",
+      "method": "POST",
+      "required": [
+        "orderCurrency",
+        "orderAmount",
+        "annualRate",
+        "term"
+      ],
+      "optional": [
+        "availableSource"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/flexible-borrow-history.yaml",
+      "source_sha256": "d199bc33c50099d0d0a21ea4501b554d9ce3188ab1ba31eb25c5cc98183b5fb4",
+      "path": "/v5/crypto-loan-flexible/borrow-history",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId",
+        "orderId",
+        "loanCurrency",
+        "limit",
+        "cursor"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/flexible-borrow.yaml",
+      "source_sha256": "12a6246650e5312a78a38a31b5e6fc9da4e451ff4c5bb5fa5ef1a0ebf55ca4e7",
+      "path": "/v5/crypto-loan-flexible/borrow",
+      "method": "POST",
+      "required": [
+        "loanCurrency",
+        "loanAmount",
+        "collateralList"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/flexible-ongoing-coin.yaml",
+      "source_sha256": "1b45b65a32a9d6f6d3ab00d8a857e8f56f8175135b913a2cc9bc34eda3403f9c",
+      "path": "/v5/crypto-loan-flexible/ongoing-coin",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId",
+        "loanCurrency"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/flexible-repay-collateral.yaml",
+      "source_sha256": "c4148576ecf915c25604acf590ea898222df3bc346a1a14743ba9c25b5ae46cd",
+      "path": "/v5/crypto-loan-flexible/repay-collateral",
+      "method": "POST",
+      "required": [
+        "loanCurrency",
+        "collateralCoin",
+        "amount"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/flexible-repay.yaml",
+      "source_sha256": "1d58695c67c5a20f963a21cd80f7c9310b273872ab30658d56e4cff1eb0aefb9",
+      "path": "/v5/crypto-loan-flexible/repay",
+      "method": "POST",
+      "required": [
+        "loanCurrency",
+        "amount"
+      ],
+      "optional": [
+        "positionId"
+      ],
+      "required_alternatives": []
+    },
+    {
+      "source": "BBU/fixed_loan/flexible-repayment-history.yaml",
+      "source_sha256": "c81527668193e76c97c5594a425dd083e25b8f7232cd9469dfc35dec1522461a",
+      "path": "/v5/crypto-loan-flexible/repayment-history",
+      "method": "GET",
+      "required": [],
+      "optional": [
+        "positionId",
+        "repayId",
+        "loanCurrency",
+        "limit",
+        "cursor"
+      ],
+      "required_alternatives": []
+    }
+  ],
+  "conflicting_profiles": {
+    "spec": {
+      "direction": {
+        "type": "integer",
+        "add": 1,
+        "remove": 2
+      },
+      "fixed_repay_amount_unit": "collateralCoin",
+      "flexible_status": {
+        "field": "status",
+        "success": 2,
+        "processing": 1,
+        "failed": 3
+      }
+    },
+    "public": {
+      "direction": {
+        "type": "string",
+        "add": "0",
+        "remove": "1"
+      },
+      "fixed_repay_amount_unit": "loanCurrency",
+      "flexible_status": {
+        "field": "repayStatus",
+        "success": 1,
+        "processing": 2,
+        "failed": 3
+      }
+    }
+  },
+  "blocked_writes": [
+    "/v5/crypto-loan-common/adjust-ltv",
+    "/v5/crypto-loan-fixed/repay-collateral"
+  ],
+  "public_docs": [
+    {
+      "path": "docs/v5/new-crypto-loan/adjust-collateral.mdx",
+      "sha256": "c8a3994c849d99acbd7e8bdf7828f6551e18c0a244abb580e18908591a28d07a",
+      "url": "https://github.com/bybit-exchange/docs/blob/93e148eef9d57f8a1e03cea593e5acc47acba588/docs/v5/new-crypto-loan/adjust-collateral.mdx"
+    },
+    {
+      "path": "docs/v5/new-crypto-loan/fixed/repay-collateral.mdx",
+      "sha256": "cd9ef54ab88f79649bf710329f54f421fa344efea6af79bf69bdc372411f2007",
+      "url": "https://github.com/bybit-exchange/docs/blob/93e148eef9d57f8a1e03cea593e5acc47acba588/docs/v5/new-crypto-loan/fixed/repay-collateral.mdx"
+    },
+    {
+      "path": "docs/v5/new-crypto-loan/flexible/repay-orders.mdx",
+      "sha256": "b7da6ee2bf21cdea336fe0c50d189a3a74bf07562e93ff1b49d9c1d42e68d602",
+      "url": "https://github.com/bybit-exchange/docs/blob/93e148eef9d57f8a1e03cea593e5acc47acba588/docs/v5/new-crypto-loan/flexible/repay-orders.mdx"
+    }
+  ]
+}
