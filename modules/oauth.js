@@ -9,8 +9,8 @@
  *   node oauth.js --headless --env mainnet
  *   node oauth.js --manual-code <code> --init-file <path> --env mainnet
  *   node oauth.js --exchange <output_file> --env mainnet
- *   node oauth.js --reuse-token --env mainnet --sub-member-id 123456
- *   node oauth.js --reuse-token --env mainnet --is-create
+ *   node oauth.js --reuse-token --env mainnet
+ *   node oauth.js --reuse-token --env mainnet --credential-binding <binding> --sub-member-id 123456
  */
 
 const http = require("http");
@@ -25,6 +25,7 @@ const CLIENT_ID = "ai-agent";
 const TOKEN_FILE = "oauth_token.json";
 const INIT_FILE_SUFFIX = ".init.json";
 const TEMP_FILE_TTL_MS = 15 * 60 * 1000;
+const CREDENTIAL_BUSY = "OAuth credential update is busy. Retry after the other update finishes";
 
 const HOSTS = {
   mainnet: {
@@ -197,20 +198,74 @@ function cleanExpiredOAuthFiles() {
   }
 }
 
-function saveCredentials(file, data) {
-  // Keep existing token links in the default directory working across upgrades.
-  if (!process.env.BYBIT_CRED_DIR && statIfPresent(file)?.isSymbolicLink()) {
-    file = fs.realpathSync(file);
-    if (!fs.lstatSync(file).isFile()) throw new Error("OAuth credential link must point to a regular file");
+function resolveCredentialTarget(file) {
+  if (process.env.BYBIT_CRED_DIR || !statIfPresent(file)?.isSymbolicLink()) {
+    return file;
   }
-  const target = prepareOAuthFile(file);
-  const temporary = `${target}.${crypto.randomUUID()}.tmp`;
-  if (!writeTemporaryJson(temporary, data)) throw new Error("OAuth credential save file already exists");
   try {
-    fs.renameSync(temporary, validateOAuthPath(target));
-  } finally {
-    removeTemporaryFile(temporary);
+    const target = fs.realpathSync(file);
+    if (!fs.lstatSync(target).isFile()) throw new Error("OAuth credential link must point to a regular file");
+    return target;
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    const link = path.resolve(path.dirname(file), fs.readlinkSync(file));
+    const target = path.join(fs.realpathSync(path.dirname(link)), path.basename(link));
+    if (statIfPresent(target)) throw new Error("OAuth credential link has an unresolved target");
+    return target;
   }
+}
+
+function credentialFileRevision(file) {
+  const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat ? [stat.dev, stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join(":") : null;
+}
+
+function saveCredentials(file, data, { expected, revision, destination = resolveCredentialTarget(file) } = {}) {
+  const target = prepareOAuthFile(destination);
+  const lock = validateTemporaryPath(`${target}.lock`);
+  let lockFd;
+  try {
+    lockFd = fs.openSync(lock, "wx", 0o600);
+  } catch (err) {
+    if (err.code === "EEXIST") throw new Error(CREDENTIAL_BUSY);
+    throw err;
+  }
+  try {
+    if (resolveCredentialTarget(file) !== destination) return false;
+    if (revision !== undefined && credentialFileRevision(target) !== revision) return false;
+    if (expected !== undefined &&
+        JSON.stringify(readOAuthJsonIfPresent(file)) !== JSON.stringify(expected)) return false;
+
+    const temporary = `${target}.${crypto.randomUUID()}.tmp`;
+    if (!writeTemporaryJson(temporary, data)) throw new Error("OAuth credential save file already exists");
+    try {
+      fs.renameSync(temporary, validateOAuthPath(target));
+    } finally {
+      removeTemporaryFile(temporary);
+    }
+    return true;
+  } finally {
+    fs.closeSync(lockFd);
+    removeTemporaryFile(lock);
+  }
+}
+
+function exitCredentialChanged(extra = {}) {
+  process.stdout.write(JSON.stringify({ success: false, error: "credential_changed", ...extra }) + "\n");
+  process.exit(1);
+}
+
+function credentialBinding(credential) {
+  return crypto.createHash("sha256")
+    .update(JSON.stringify([credential.env, credential.access_token]))
+    .digest("hex");
+}
+
+function preflightCredentialSave(file) {
+  const destination = prepareOAuthFile(resolveCredentialTarget(file));
+  fs.accessSync(path.dirname(destination), fs.constants.W_OK);
+  if (statIfPresent(`${destination}.lock`)) throw new Error(CREDENTIAL_BUSY);
+  return destination;
 }
 
 function generateCodeVerifier() {
@@ -256,6 +311,8 @@ function httpPost(urlStr, body) {
     };
     const req = https.request(options, (res) => {
       let data = "";
+      res.on("error", reject);
+      res.on("aborted", () => reject(new Error("OAuth response interrupted")));
       res.on("data", (chunk) => (data += chunk));
       res.on("end", () => {
         try { resolve(JSON.parse(data)); } catch (e) { reject(new Error("Invalid JSON response from OAuth server")); }
@@ -280,6 +337,8 @@ function httpGet(urlStr, headers) {
     };
     const req = https.request(options, (res) => {
       let data = "";
+      res.on("error", reject);
+      res.on("aborted", () => reject(new Error("OAuth response interrupted")));
       res.on("data", (chunk) => (data += chunk));
       res.on("end", () => {
         try { resolve(JSON.parse(data)); } catch (e) { reject(new Error("Invalid JSON response from OAuth server")); }
@@ -340,28 +399,56 @@ async function quickAuthMode(args) {
       if (cred.refresh_token && cred.env === args.env &&
           (now - cred.created_at) < (cred.refresh_token_expires_in || 2592000)) {
         try {
-          const refreshResp = await httpPost(host.refresh, {
-            client_id: CLIENT_ID,
-            refresh_token: cred.refresh_token,
-          });
-          if (refreshResp && (refreshResp.retCode === undefined || refreshResp.retCode === 0)) {
-            const t = refreshResp.result || refreshResp;
-            cred.access_token = t.access_token;
-            cred.refresh_token = t.refresh_token;
-            cred.created_at = Math.floor(Date.now() / 1000);
-            cred.expires_in = t.expires_in || cred.expires_in || 86400;
-            cred.refresh_token_expires_in = t.refresh_token_expires_in || cred.refresh_token_expires_in || 2592000;
-            saveCredentials(credPath, cred);
-
-            const status = hasAiAccount ? "already_authorized" : "needs_sub_account";
-            emitAndExit(initFile, buildQuickResult(status, credPath, args, cred, { refreshed: true }));
-          }
+          const refreshed = await refreshCredential(credPath, host, cred);
+          const status = hasAiAccount ? "already_authorized" : "needs_sub_account";
+          emitAndExit(initFile, buildQuickResult(status, credPath, args, refreshed, { refreshed: true }));
         } catch (e) { /* refresh failed, fall through to new auth */ }
       }
     } catch (e) { /* parse error, fall through to new auth */ }
   }
 
   await main(args);
+}
+
+async function refreshCredential(credPath, host, credential) {
+  const destination = preflightCredentialSave(credPath);
+  const resp = await httpPost(host.refresh, { client_id: CLIENT_ID, refresh_token: credential.refresh_token });
+  const token = resp?.result || resp;
+  const retCode = resp?.retCode ?? resp?.ret_code ?? 0;
+  if (retCode !== 0 || typeof token?.access_token !== "string" || !token.access_token) {
+    const err = new Error("OAuth token refresh failed");
+    err.retCode = retCode || undefined;
+    throw err;
+  }
+  const updated = {
+    ...credential,
+    access_token: token.access_token,
+    refresh_token: token.refresh_token || credential.refresh_token,
+    created_at: Math.floor(Date.now() / 1000),
+    expires_in: token.expires_in || credential.expires_in || 86400,
+    refresh_token_expires_in: token.refresh_token_expires_in || credential.refresh_token_expires_in || 2592000,
+  };
+  if (!saveCredentials(credPath, updated, { destination, expected: credential })) exitCredentialChanged();
+  return updated;
+}
+
+async function refreshTokenMode(args) {
+  const credPath = getCredentialPath();
+  const credential = readOAuthJsonIfPresent(credPath);
+  const age = Math.floor(Date.now() / 1000) - credential?.created_at;
+  if (!credential?.refresh_token || credential.env !== args.env ||
+      !(age < (credential.refresh_token_expires_in || 2592000))) {
+    process.stdout.write(JSON.stringify({ success: false, error: "valid_refresh_token_required" }) + "\n");
+    process.exit(1);
+  }
+  if (args.credentialBinding && args.credentialBinding !== credentialBinding(credential)) exitCredentialChanged();
+  try {
+    const updated = await refreshCredential(credPath, HOSTS[args.env], credential);
+    process.stdout.write(JSON.stringify({ success: true, step: "token_refreshed", credential_binding: credentialBinding(updated) }) + "\n");
+  } catch (err) {
+    process.stdout.write(JSON.stringify({ success: false, error: "token_refresh_failed", retCode: err.retCode, message: err.message }) + "\n");
+    process.exit(1);
+  }
 }
 
 async function authorizeAIAccount(args) {
@@ -381,6 +468,8 @@ async function authorizeAIAccount(args) {
       process.exit(1);
     }
 
+    const destination = preflightCredentialSave(credPath);
+    const revision = credentialFileRevision(destination);
     const tokenResp = await httpPost(host.token, {
       client_id: CLIENT_ID,
       code: callback.code,
@@ -408,10 +497,9 @@ async function authorizeAIAccount(args) {
       created_at: Math.floor(Date.now() / 1000),
     };
 
-    saveCredentials(credPath, credential);
+    if (!saveCredentials(credPath, credential, { destination, revision })) exitCredentialChanged();
     removeTemporaryFile(callbackFile);
-  } else if (args.reuseToken || args.subMemberId || args.isCreate) {
-    // Older sub-account commands include a callback path that has already been consumed.
+  } else if (args.reuseToken) {
     const existing = readOAuthJsonIfPresent(credPath);
     const now = Math.floor(Date.now() / 1000);
     if (!existing?.access_token || existing.env !== args.env ||
@@ -425,6 +513,10 @@ async function authorizeAIAccount(args) {
     process.exit(1);
   }
 
+  const binding = credentialBinding(credential);
+  if (args.credentialBinding && args.credentialBinding !== binding) exitCredentialChanged();
+  const accountAction = Boolean(args.subMemberId || args.isCreate);
+  const destination = accountAction ? preflightCredentialSave(credPath) : undefined;
   // Step 2: Get AI sub-account credentials
   let aiAccountUrl = host.ai_accounts;
   const params = [];
@@ -438,31 +530,46 @@ async function authorizeAIAccount(args) {
     aiAccountUrl += `?${params.join("&")}`;
   }
 
-  const aiResp = await httpGet(aiAccountUrl, {
-    Authorization: `Bearer ${credential.access_token}`,
-  });
+  let aiResp;
+  try {
+    aiResp = await httpGet(aiAccountUrl, { Authorization: `Bearer ${credential.access_token}` });
+  } catch {
+    // The token is already on disk. A write request may have reached the service.
+    process.stdout.write(JSON.stringify({
+      success: !accountAction,
+      step: accountAction ? "ai_account_status_unknown" : "token_saved",
+      ai_account_error: accountAction ? "AI sub-account operation outcome is unknown" : "Could not fetch AI sub-accounts",
+      credential_path: credPath,
+      credential_binding: binding,
+      needs_sub_account_selection: false,
+    }) + "\n");
+    process.exit(accountAction ? 1 : 0);
+  }
 
   const aiRetCode = aiResp?.retCode ?? aiResp?.ret_code;
   const aiRetMsg = aiResp?.retMsg ?? aiResp?.ret_msg;
   if (!aiResp || (aiRetCode !== undefined && aiRetCode !== 0)) {
     const isTerminal = aiRetCode === 20039;
+    const unknown = accountAction && !aiResp;
     process.stdout.write(JSON.stringify({
-      success: !isTerminal,
-      step: isTerminal ? "terminal_error" : "token_saved",
+      success: !isTerminal && !accountAction,
+      step: isTerminal ? "terminal_error" : unknown ? "ai_account_status_unknown" : "token_saved",
       ai_account_error: aiRetMsg || "Failed to fetch AI accounts",
       ai_account_retCode: aiRetCode,
       credential_path: credPath,
+      credential_binding: binding,
       needs_sub_account_selection: false,
     }) + "\n");
-    process.exit(isTerminal ? 1 : 0);
+    process.exit(isTerminal || accountAction ? 1 : 0);
   }
 
   const aiResult = aiResp.result || aiResp;
 
-  const accountList = Array.isArray(aiResult) ? aiResult : (aiResult?.accounts ? aiResult.accounts : null);
+  const accountList = Array.isArray(aiResult) ? aiResult : aiResult?.accounts;
 
-  if (Array.isArray(accountList)) {
-    const accounts = accountList.map((a) => ({
+  if (!accountAction && (Array.isArray(accountList) || aiResult?.sub_member_id != null)) {
+    const list = Array.isArray(accountList) ? accountList : [aiResult];
+    const accounts = list.filter((a) => a?.sub_member_id != null).map((a) => ({
       sub_member_id: a.sub_member_id,
       nickname: a.nickname || "",
     }));
@@ -473,18 +580,33 @@ async function authorizeAIAccount(args) {
       accounts: accounts,
       can_create: accounts.length < 5,
       credential_path: credPath,
+      credential_binding: binding,
     }) + "\n");
     process.exit(0);
   }
 
   const aiAccount = aiResult;
-  if (aiAccount && aiAccount.api_key) {
-    credential["ai-account"] = {
-      sub_member_id: aiAccount.sub_member_id,
-      api_key: aiAccount.api_key,
-      api_secret: aiAccount.api_secret,
+  if (accountAction && typeof aiAccount?.api_key === "string" && aiAccount.api_key &&
+      typeof aiAccount.api_secret === "string" && aiAccount.api_secret && aiAccount.sub_member_id != null &&
+      (!args.subMemberId || String(aiAccount.sub_member_id) === args.subMemberId)) {
+    const updated = {
+      ...credential,
+      "ai-account": {
+        sub_member_id: aiAccount.sub_member_id,
+        api_key: aiAccount.api_key,
+        api_secret: aiAccount.api_secret,
+      },
     };
-    saveCredentials(credPath, credential);
+    try {
+      if (!saveCredentials(credPath, updated, { destination, expected: credential })) {
+        exitCredentialChanged({ step: "ai_account_not_saved" });
+      }
+    } catch {
+      process.stdout.write(JSON.stringify({
+        success: false, error: "ai_account_save_failed", step: "ai_account_not_saved",
+      }) + "\n");
+      process.exit(1);
+    }
     process.stdout.write(JSON.stringify({
       success: true,
       step: "complete",
@@ -495,9 +617,10 @@ async function authorizeAIAccount(args) {
   } else {
     process.stdout.write(JSON.stringify({
       success: false,
-      step: "ai_account_incomplete",
-      ai_account_error: "No api_key in response",
+      step: accountAction ? "ai_account_status_unknown" : "token_saved",
+      ai_account_error: "Invalid AI sub-account response",
       credential_path: credPath,
+      credential_binding: binding,
       needs_sub_account_selection: false,
     }) + "\n");
     process.exit(1);
@@ -506,7 +629,11 @@ async function authorizeAIAccount(args) {
 }
 
 function parseArgs() {
-  const args = { port: 9876, output: getDefaultOutputPath(), env: "unify-test-3", exchange: null, reuseToken: false, subMemberId: null, isCreate: false, headless: false, manualCode: null, initFile: null, quickAuth: false };
+  const args = {
+    port: 9876, output: getDefaultOutputPath(), env: "unify-test-3",
+    exchange: null, reuseToken: false, refreshToken: false, credentialBinding: null,
+    subMemberId: null, isCreate: false, headless: false, manualCode: null, initFile: null, quickAuth: false,
+  };
   for (let i = 2; i < process.argv.length; i++) {
     if (process.argv[i] === "--port" && process.argv[i + 1]) {
       args.port = parseInt(process.argv[++i], 10);
@@ -518,6 +645,10 @@ function parseArgs() {
       args.exchange = process.argv[++i];
     } else if (process.argv[i] === "--reuse-token") {
       args.reuseToken = true;
+    } else if (process.argv[i] === "--refresh-token") {
+      args.refreshToken = true;
+    } else if (process.argv[i] === "--credential-binding") {
+      args.credentialBinding = process.argv[++i] || "";
     } else if (process.argv[i] === "--sub-member-id" && process.argv[i + 1]) {
       args.subMemberId = process.argv[++i];
     } else if (process.argv[i] === "--is-create") {
@@ -536,12 +667,19 @@ function parseArgs() {
     process.stderr.write(`Unknown env: ${args.env}. Available: ${Object.keys(HOSTS).join(", ")}\n`);
     process.exit(1);
   }
-  if (args.exchange && args.reuseToken) {
-    throw new Error("--exchange and --reuse-token are mutually exclusive");
+  if ([args.exchange, args.reuseToken, args.refreshToken].filter(Boolean).length > 1) {
+    throw new Error("--exchange, --reuse-token and --refresh-token are mutually exclusive");
   }
   if (args.subMemberId && args.isCreate) {
     process.stdout.write(JSON.stringify({ success: false, error: "invalid_args", message: "--sub-member-id and --is-create are mutually exclusive" }) + "\n");
     process.exit(1);
+  }
+  if ((args.subMemberId || args.isCreate) && (!args.reuseToken || !args.credentialBinding)) {
+    throw new Error("Sub-account actions require --reuse-token and --credential-binding");
+  }
+  if (args.credentialBinding !== null &&
+      ((!args.reuseToken && !args.refreshToken) || !/^[a-f0-9]{64}$/.test(args.credentialBinding))) {
+    throw new Error("Invalid --credential-binding");
   }
   args.output = validateTemporaryPath(args.output);
   validateTemporaryPath(getInitFilePath(args.output));
@@ -769,6 +907,8 @@ async function runCli() {
   cleanExpiredOAuthFiles();
   if (args.exchange || args.reuseToken) {
     await authorizeAIAccount(args);
+  } else if (args.refreshToken) {
+    await refreshTokenMode(args);
   } else if (args.quickAuth) {
     await quickAuthMode(args);
   } else if (args.headless) {

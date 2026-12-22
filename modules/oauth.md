@@ -11,7 +11,7 @@ This `.md` module relies on an executable companion at `<skill_dir>/modules/oaut
 **Pinned SHA256** (this is the SINGLE source of truth for what `oauth.js` content is accepted):
 
 ```
-oauth.js.sha256 = 239939d455630dfac47f8431a68e55d43b152fe1553bfd845ad13526ecf913c7
+oauth.js.sha256 = 316ae2a179999083618a1f313efd6db440b67c1a0767d91c02e9c57dced2f1d9
 oauth.js.url    = https://raw.githubusercontent.com/bybit-exchange/skills/v1.7.16/modules/oauth.js
 ```
 
@@ -207,9 +207,10 @@ This exchanges the new callback even when a valid token is cached and saves the 
 The helper validates the callback path, saves the credential file, and removes the consumed callback. If it reports an expired or missing session, retry with a new authorization flow.
 
 **Error handling:**
-- `success: true`: the new token was saved. Handle the account list or any `ai_account_error` in Step 6.
+- `success: true`: the new token was saved. Keep the returned `credential_binding` with this session and handle the list or any `ai_account_error` in Step 6.
 - `retCode=10001` (code expired/used): restart from OAuth Step 2 — do NOT retry with the same code.
 - `retCode=10003`: invalid client_id.
+- `credential_changed`: another credential update won. Verify the current authorized account before continuing.
 - Other: display `retMsg`, offer to retry from Step 2.
 
 ## OAuth Step 6: Fetch AI sub-account credentials
@@ -219,6 +220,8 @@ When you already have an account list from Step 5, use it below. To fetch the li
 ```bash
 node <skill_dir>/modules/oauth.js --reuse-token --env <resolved_env>
 ```
+
+If Step 5 saved the token and the list request failed, resume with `--reuse-token --credential-binding "<binding returned by Step 5>" --env <resolved_env>`. Use the same binding when retrying a failed list request. If the helper reports `credential_changed`, verify the intended account before fetching a new list.
 
 **Response handling:**
 - **`ai_account_error` is present**: Display the error and its `ai_account_retCode` to the user:
@@ -230,7 +233,7 @@ node <skill_dir>/modules/oauth.js --reuse-token --env <resolved_env>
   - `retCode=33004`: token expired — refresh token first (see "OAuth: Refresh token"), then retry.
   - `retCode=401` or `retCode=10001`: unauthorized — token may be invalid, re-authenticate from Step 2.
   - Other: display `retMsg`/`ret_msg` verbatim and ask user how to proceed.
-- ⚠️ **MANDATORY — NO EXCEPTIONS:** When the helper returns `needs_sub_account_selection: true`, display its account list and **wait for user input**, even if the list is empty. Never select or create an account automatically.
+- ⚠️ **MANDATORY — NO EXCEPTIONS:** When the helper returns `needs_sub_account_selection: true`, keep the `credential_binding` from that response, display its account list and **wait for user input**, even if the list is empty. Never select or create an account automatically.
   - ❌ WRONG: "Only one account, using it directly" (auto-selecting)
   - ❌ WRONG: "No sub-accounts, creating automatically" (auto-creating)
   - ✅ CORRECT: show numbered list + "Create new AI sub-account" option → wait for user reply
@@ -257,12 +260,12 @@ The "Create new AI sub-account" option is shown **only when accounts.length < 5*
 Use the helper to fetch and save the selected sub-account credentials:
 
 ```bash
-node <skill_dir>/modules/oauth.js --reuse-token --env <resolved_env> --sub-member-id <selected_id>
+node <skill_dir>/modules/oauth.js --reuse-token --env <resolved_env> --credential-binding "<binding from the displayed list>" --sub-member-id <selected_id>
 ```
 
 When the user explicitly chooses to create a sub-account and the list has fewer than five accounts, use `--is-create` in place of `--sub-member-id <selected_id>`.
 
-**`--exchange` output when AI accounts fetch fails:** If the JSON output contains `ai_account_error`, display the error to the user and suggest refreshing the token or retrying.
+If credentials changed before the request, fetch the list for the intended account and ask for confirmation again. On `ai_account_status_unknown` or `ai_account_not_saved`, report the status and verify the intended account's list before asking the user whether to take any further action. A creation request can reach Bybit before the connection fails or local saving stops.
 
 ## OAuth Step 8: Notify user
 
@@ -293,59 +296,16 @@ RSA key generation is ONLY for the manual "Path A" flow (AI Subaccount created v
 
 **When refresh_token itself is expired** (`Math.floor(Date.now()/1000) - created_at >= refresh_token_expires_in`): the refresh_token cannot be used. Re-run the full OAuth flow from OAuth Step 2.
 
-To refresh, use the base URL for the stored env. **Always read the refresh_token from the credential file** (never inline it):
+Use the verified helper with the stored environment:
 
 ```bash
-REFRESH_TOKEN=$(node -e "const f=require('fs');const d=JSON.parse(f.readFileSync(process.env.CRED_PATH,'utf8'));process.stdout.write(d.refresh_token)")
-curl -s -X POST '<base_url>/oauth/v1/public/refresh_token' \
-  -d 'client_id=ai-agent' \
-  -d "refresh_token=$REFRESH_TOKEN" \
-  | node -e "
-    const fs=require('fs');
-    let buf='';
-    process.stdin.on('data',c=>buf+=c);
-    process.stdin.on('end',()=>{
-      const resp=JSON.parse(buf);
-      if(resp.retCode!==undefined&&resp.retCode!==0){console.log(JSON.stringify({error:resp.retMsg,retCode:resp.retCode}));process.exit(1)}
-      const t=resp.result||resp;
-      const cred=JSON.parse(fs.readFileSync(process.env.CRED_PATH,'utf8'));
-      cred.access_token=t.access_token;
-      cred.refresh_token=t.refresh_token;
-      cred.created_at=Math.floor(Date.now()/1000);
-      cred.expires_in=t.expires_in||cred.expires_in||86400;
-      cred.refresh_token_expires_in=t.refresh_token_expires_in||cred.refresh_token_expires_in||2592000;
-      fs.writeFileSync(process.env.CRED_PATH,JSON.stringify(cred,null,2),{mode:0o600});
-      console.log(JSON.stringify({success:true,step:'token_refreshed'}));
-    })"
+node <skill_dir>/modules/oauth.js --refresh-token --env <resolved_env>
 ```
 
-```powershell
-# Windows:
-$REFRESH_TOKEN = node -e "const f=require('fs');const d=JSON.parse(f.readFileSync($env:CRED_PATH,'utf8'));process.stdout.write(d.refresh_token)"
-curl.exe -s -X POST '<base_url>/oauth/v1/public/refresh_token' `
-  -d "client_id=ai-agent" `
-  -d "refresh_token=$REFRESH_TOKEN" `
-  | node -e "
-    const fs=require('fs');
-    let buf='';
-    process.stdin.on('data',c=>buf+=c);
-    process.stdin.on('end',()=>{
-      const resp=JSON.parse(buf);
-      if(resp.retCode!==undefined&&resp.retCode!==0){console.log(JSON.stringify({error:resp.retMsg,retCode:resp.retCode}));process.exit(1)}
-      const t=resp.result||resp;
-      const cred=JSON.parse(fs.readFileSync(process.env.CRED_PATH,'utf8'));
-      cred.access_token=t.access_token;
-      cred.refresh_token=t.refresh_token;
-      cred.created_at=Math.floor(Date.now()/1000);
-      cred.expires_in=t.expires_in||cred.expires_in||86400;
-      cred.refresh_token_expires_in=t.refresh_token_expires_in||cred.refresh_token_expires_in||2592000;
-      fs.writeFileSync(process.env.CRED_PATH,JSON.stringify(cred,null,2),{mode:0o600});
-      console.log(JSON.stringify({success:true,step:'token_refreshed'}));
-    })"
-```
+During an in-progress OAuth flow, pass its `--credential-binding` to refresh the same credential. Use the returned binding to fetch a new list before asking for sub-account confirmation.
 
 **Error handling:**
-- `retCode=0`: success, credential file updated
+- `step=token_refreshed`: credential file updated
 - `retCode=10001/10004`: refresh_token invalid or expired — re-run full OAuth flow from OAuth Step 2
 - Network failure: retry once after 2 seconds, then inform user
 
@@ -365,9 +325,11 @@ File contents include:
 - `access_token` — for calling OAuth-protected endpoints
 - `ai-account.api_key` + `ai-account.api_secret` — for calling Bybit Open API directly (used by Runtime Decision in Step 3)
 
-When `BYBIT_CRED_DIR` is set, the helper stores the token, initialization file, and callback file under that directory. It checks `--output`, `--init-file`, `--exchange`, and the callback path recorded in the initialization file against the configured directory. When the variable is unset, the default is `~/.bybit/` on macOS and Linux or `%APPDATA%\bybit\` on Windows. An existing token symlink to a regular file in a default-directory installation remains usable. The helper updates the linked file.
+When `BYBIT_CRED_DIR` is set, the helper stores the token, initialization file, and callback file under that directory. It checks `--output`, `--init-file`, `--exchange`, and the callback path recorded in the initialization file against the configured directory. When the variable is unset, the default is `~/.bybit/` on macOS and Linux or `%APPDATA%\bybit\` on Windows. In a default-directory installation, the helper updates an existing token symlink's regular-file target. It can create a missing direct target when its parent directory exists and is writable.
 
 The helper removes the initialization file after it records a callback. The callback still identifies the session for a repeated manual entry until token exchange consumes it or the session expires. A browser timeout leaves time for manual entry. Temporary OAuth files expire after 15 minutes, and later invocations remove expired files with the default session names. Remove abandoned files at custom paths once their sessions end. Restart an unfinished authorization from an older version if its temporary files are outside the configured directory.
+
+Credential updates briefly hold a lock file next to the credential target. If the process was killed during a save and the lock persists, stop other OAuth helper processes for that directory before clearing the stale `.lock` file.
 
 ## OAuth: Data Isolation (Cloud Environments)
 

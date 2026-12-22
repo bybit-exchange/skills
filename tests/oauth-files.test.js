@@ -31,14 +31,28 @@ function fixture(t, isolated = true) {
       const isTokenRequest = options.path.endsWith("/access_token") || options.path.endsWith("/refresh_token");
       let payload = token;
       if (!isTokenRequest) {
-        payload = options.path.includes("?") ? account : [{ sub_member_id: account.sub_member_id }];
+        payload = options.path.includes("?") || process.env.BYBIT_TEST_SINGLE_ACCOUNT === "1"
+          ? account : [{ sub_member_id: account.sub_member_id }];
       }
       const request = new EventEmitter();
       request.setTimeout = () => {};
       request.write = () => {};
       request.end = () => {
+        if (!isTokenRequest && process.env.BYBIT_TEST_LIST_ERROR === "1") {
+          request.emit("error", new Error("Synthetic account list connection failure"));
+          return;
+        }
+        if (process.env.BYBIT_TEST_CREDENTIAL_UPDATE) {
+          const fs = require("node:fs");
+          const file = require("node:path").join(process.env.BYBIT_CRED_DIR, "oauth_token.json");
+          fs.writeFileSync(file, process.env.BYBIT_TEST_CREDENTIAL_UPDATE, { mode: 0o600 });
+        }
         const response = new EventEmitter();
         respond(response);
+        if (!isTokenRequest && process.env.BYBIT_TEST_LIST_ERROR === "aborted") {
+          response.emit("aborted");
+          return;
+        }
         response.emit("data", JSON.stringify({ retCode: 0, result: payload }));
         response.emit("end");
       };
@@ -51,6 +65,9 @@ function fixture(t, isolated = true) {
   delete env.APPDATA;
   delete env.BYBIT_CRED_DIR;
   delete env.BYBIT_TEST_OAUTH_RESPONSE;
+  delete env.BYBIT_TEST_LIST_ERROR;
+  delete env.BYBIT_TEST_SINGLE_ACCOUNT;
+  delete env.BYBIT_TEST_CREDENTIAL_UPDATE;
   if (isolated) env.BYBIT_CRED_DIR = credentials;
   return { root, home, credentials, env };
 }
@@ -238,8 +255,10 @@ test("exchange saves the token inside BYBIT_CRED_DIR and removes the consumed ca
   assert.equal(path.dirname(quick.init_file), credentials);
 
   env.BYBIT_TEST_OAUTH_RESPONSE = "1";
-  assert.equal(checked(run(env, "--reuse-token")).needs_sub_account_selection, true);
-  assert.equal(checked(run(env, "--exchange", auth.output_file, "--sub-member-id", "synthetic-account")).step, "complete");
+  const list = checked(run(env, "--reuse-token"));
+  assert.equal(list.needs_sub_account_selection, true);
+  assert.equal(checked(run(env, "--reuse-token", "--credential-binding", list.credential_binding,
+    "--sub-member-id", "synthetic-account")).step, "complete");
   env.BYBIT_TEST_OAUTH_RESPONSE = "0";
   assert.equal(checked(run(env, "--quick-auth")).status, "already_authorized");
 });
@@ -255,11 +274,144 @@ test("a new OAuth callback replaces a valid cached token for the same environmen
   const auth = checked(run(env, "--headless"));
   checked(run(env, "--manual-code", "synthetic-new-code", "--init-file", auth.init_file));
   env.BYBIT_TEST_OAUTH_RESPONSE = "1";
-  assert.equal(checked(run(env, "--exchange", auth.output_file)).needs_sub_account_selection, true);
+  const result = checked(run(env, "--exchange", auth.output_file));
+  assert.equal(result.needs_sub_account_selection, true);
   assert.equal(JSON.parse(fs.readFileSync(tokenFile, "utf8")).access_token, "synthetic-token");
   assert.equal(fs.existsSync(auth.output_file), false);
   assert.notEqual(run(env, "--exchange", auth.output_file).status, 0);
-  assert.equal(checked(run(env, "--reuse-token", "--sub-member-id", "synthetic-account")).step, "complete");
+  assert.equal(checked(run(env, "--reuse-token", "--credential-binding", result.credential_binding,
+    "--sub-member-id", "synthetic-account")).step, "complete");
+});
+
+test("sub-account confirmation is bound to the credentials used for its list", (t) => {
+  const { credentials, env } = fixture(t);
+  const tokenFile = path.join(credentials, "oauth_token.json");
+  const token = {
+    env: "testnet", access_token: "first-synthetic-token",
+    created_at: Math.floor(Date.now() / 1000), expires_in: 3600,
+  };
+  fs.writeFileSync(tokenFile, JSON.stringify(token), { mode: 0o600 });
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  const list = checked(run(env, "--reuse-token"));
+  assert.match(list.credential_binding, /^[a-f0-9]{64}$/);
+  fs.writeFileSync(tokenFile, JSON.stringify({ ...token, access_token: "second-synthetic-token" }));
+  for (const action of [["--is-create"], ["--sub-member-id", "synthetic-account"]]) {
+    const refused = run(env, "--reuse-token", "--credential-binding", list.credential_binding, ...action);
+    assert.equal(refused.status, 1);
+    assert.equal(JSON.parse(refused.stdout).error, "credential_changed");
+  }
+  assert.equal(JSON.parse(fs.readFileSync(tokenFile, "utf8"))["ai-account"], undefined);
+  const refreshedList = checked(run(env, "--reuse-token"));
+  assert.equal(run(env, "--reuse-token", "--is-create").status, 1);
+  const saved = checked(run(env, "--reuse-token", "--credential-binding",
+    refreshedList.credential_binding, "--sub-member-id", "synthetic-account"));
+  assert.equal(saved.step, "complete");
+});
+
+test("account-list transport failure reports a saved token and can resume", (t) => {
+  const { env, credentials } = fixture(t);
+  const auth = checked(run(env, "--headless"));
+  checked(run(env, "--manual-code", "synthetic-code", "--init-file", auth.init_file));
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  const partial = checked(run({ ...env, BYBIT_TEST_LIST_ERROR: "1" }, "--exchange", auth.output_file));
+  assert.equal(partial.step, "token_saved");
+  assert.ok(partial.ai_account_error);
+  assert.equal(fs.existsSync(auth.output_file), false);
+  assert.ok(fs.existsSync(path.join(credentials, "oauth_token.json")));
+  const resumed = checked(run(env, "--reuse-token", "--credential-binding", partial.credential_binding));
+  assert.equal(resumed.needs_sub_account_selection, true);
+  const uncertain = run({ ...env, BYBIT_TEST_LIST_ERROR: "aborted" }, "--reuse-token",
+    "--credential-binding", resumed.credential_binding, "--is-create");
+  assert.equal(uncertain.status, 1);
+  assert.equal(JSON.parse(uncertain.stdout).step, "ai_account_status_unknown");
+});
+
+test("a completed sub-account request cannot overwrite credentials updated while it was pending", (t) => {
+  const { credentials, env } = fixture(t);
+  const tokenFile = path.join(credentials, "oauth_token.json");
+  const token = {
+    env: "testnet", access_token: "first-synthetic-token",
+    created_at: Math.floor(Date.now() / 1000), expires_in: 3600,
+  };
+  fs.writeFileSync(tokenFile, JSON.stringify(token), { mode: 0o600 });
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  const list = checked(run(env, "--reuse-token"));
+  const newer = { ...token, access_token: "newer-synthetic-token" };
+  const result = run({ ...env, BYBIT_TEST_CREDENTIAL_UPDATE: JSON.stringify(newer) },
+    "--reuse-token", "--credential-binding", list.credential_binding, "--sub-member-id", "synthetic-account");
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).step, "ai_account_not_saved");
+  assert.deepEqual(JSON.parse(fs.readFileSync(tokenFile, "utf8")), newer);
+  assert.equal(fs.existsSync(tokenFile + ".lock"), false);
+});
+
+test("listing a single account does not persist its credentials before confirmation", (t) => {
+  const { env } = fixture(t);
+  const auth = checked(run(env, "--headless"));
+  checked(run(env, "--manual-code", "synthetic-code", "--init-file", auth.init_file));
+  const list = checked(run({ ...env, BYBIT_TEST_OAUTH_RESPONSE: "1", BYBIT_TEST_SINGLE_ACCOUNT: "1" },
+    "--exchange", auth.output_file));
+  assert.equal(list.needs_sub_account_selection, true);
+  assert.deepEqual(list.accounts, [{ sub_member_id: "synthetic-account", nickname: "" }]);
+  assert.equal(JSON.parse(fs.readFileSync(auth.credential_path, "utf8"))["ai-account"], undefined);
+});
+
+test("refresh rotates the credential binding and preserves the selected sub-account", (t) => {
+  const { credentials, env } = fixture(t);
+  const tokenFile = path.join(credentials, "oauth_token.json");
+  const account = { sub_member_id: "synthetic-account", api_key: "synthetic-key", api_secret: "synthetic-secret" };
+  const token = {
+    env: "testnet", access_token: "first-synthetic-token", refresh_token: "first-synthetic-refresh",
+    created_at: Math.floor(Date.now() / 1000), expires_in: 3600, "ai-account": account,
+  };
+  fs.writeFileSync(tokenFile, JSON.stringify(token), { mode: 0o600 });
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  const list = checked(run(env, "--reuse-token"));
+  const refreshed = checked(run(env, "--refresh-token", "--credential-binding", list.credential_binding));
+  assert.equal(refreshed.step, "token_refreshed");
+  assert.notEqual(refreshed.credential_binding, list.credential_binding);
+  assert.deepEqual(JSON.parse(fs.readFileSync(tokenFile, "utf8"))["ai-account"], account);
+  assert.equal(run(env, "--reuse-token", "--credential-binding", list.credential_binding).status, 1);
+});
+
+test("a default-directory token link with a missing target can receive credentials", { skip: process.platform === "win32" }, (t) => {
+  const { home, env } = fixture(t, false);
+  const auth = checked(run(env, "--headless"));
+  const target = path.join(home, ".bybit", "managed-token.json");
+  fs.symlinkSync(path.basename(target), auth.credential_path, "file");
+  checked(run(env, "--manual-code", "synthetic-code", "--init-file", auth.init_file));
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  assert.equal(checked(run(env, "--exchange", auth.output_file)).needs_sub_account_selection, true);
+  assert.equal(fs.readlinkSync(auth.credential_path), path.basename(target));
+  checkPrivate(target);
+  assert.equal(fs.existsSync(auth.output_file), false);
+});
+
+test("an unresolved legacy token link fails before exchanging the callback", { skip: process.platform === "win32" }, (t) => {
+  const { home, env } = fixture(t, false);
+  const auth = checked(run(env, "--headless"));
+  fs.symlinkSync(path.join(home, "missing-parent", "managed-token.json"), auth.credential_path, "file");
+  checked(run(env, "--manual-code", "synthetic-code", "--init-file", auth.init_file));
+  const result = run(env, "--exchange", auth.output_file);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /ENOENT/);
+  assert.ok(fs.existsSync(auth.output_file));
+});
+
+test("a pending credential save leaves a fresh callback available to retry", (t) => {
+  const { env } = fixture(t);
+  const auth = checked(run(env, "--headless"));
+  checked(run(env, "--manual-code", "synthetic-code", "--init-file", auth.init_file));
+  const lock = auth.credential_path + ".lock";
+  fs.writeFileSync(lock, "", { flag: "wx", mode: 0o600 });
+  const busy = run(env, "--exchange", auth.output_file);
+  assert.equal(busy.status, 1);
+  assert.match(busy.stderr, /credential update is busy/);
+  assert.ok(fs.existsSync(auth.output_file));
+  fs.unlinkSync(lock);
+  const resumed = checked(run({ ...env, BYBIT_TEST_OAUTH_RESPONSE: "1" }, "--exchange", auth.output_file));
+  assert.equal(resumed.needs_sub_account_selection, true);
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test("expired default session files are removed on the next invocation", (t) => {
