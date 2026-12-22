@@ -1,0 +1,23 @@
+modules/oauth.js
+  s_15e0a0b99edd49::t_e07be3cf809dd0 29-30,124-126,193-200,236-248,250,252-274,276-280,283-295,297,300-331,390-392,418-420,474,477-480,482-484,490-524,529-530,533-537,539,542,545-557,560-564,567,577-591,596,598-601,603-604,606-607,609-610,637-638,655-656,678,693,710,1008-1013
+modules/oauth.md
+  s_15e0a0b99edd49::t_1186e0e9a7aff7 14,207,213-215,272-273,314-315,335,337
+tests/oauth-files.test.js
+  s_15e0a0b99edd49::t_66ec713c2f667c 23-33,50,53-58,80-83,92-93,117-123,375,431,439-517
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2-bit.2+419f699",
+  "base_commit_sha": "66cfc8a4f403b2f0988ce7e7eefa7ed9e8a5e4c4",
+  "prompts": {},
+  "sessions": {
+    "s_15e0a0b99edd49": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a1f7c1-7520-7b01-a317-798fb9bf30af",
+        "model": "unknown"
+      },
+      "human_author": "paul.yang <paul.yang@bybit.com>"
+    }
+  }
+}
