@@ -1,0 +1,23 @@
+modules/oauth.js
+  s_f4ae37ddb2008c::t_2a5a9978ab6bba 12-13,28,201-203,206-246,248-249,253-270,314-315,340-341,402-404,413-453,471-472,500,502,516-519,533-547,553,555-556,560,563,568,570-572,583,589-598,600-609,620-621,623,632-636,648-651,670-671,677-683,910-911
+modules/oauth.md
+  s_f4ae37ddb2008c::t_674532cccb0805 14,210,213,224-225,236,263,268,299,302,305,308,328,332-333
+tests/oauth-files.test.js
+  s_f4ae37ddb2008c::t_2f2d3e26a3f2c7 34-35,41-49,52-55,68-70,258-261,277-278,282-414
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2-bit.2+419f699",
+  "base_commit_sha": "d5910c4b8f4bf6d09740dcfddc322db065791348",
+  "prompts": {},
+  "sessions": {
+    "s_f4ae37ddb2008c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7c1-7520-7b01-a317-798fb9bf30af",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "paul.yang <paul.yang@bybit.com>"
+    }
+  }
+}
