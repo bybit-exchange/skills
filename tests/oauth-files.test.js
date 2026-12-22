@@ -22,9 +22,17 @@ function fixture(t, isolated = true) {
     require("node:os").homedir = () => process.env.BYBIT_TEST_FAKE_HOME;
     require("node:https").request = (options, respond) => {
       if (process.env.BYBIT_TEST_OAUTH_RESPONSE !== "1") throw new Error("Network disabled in OAuth file tests");
-      const payload = options.path.endsWith("/access_token")
-        ? { access_token: "synthetic-token", expires_in: 3600 }
-        : { sub_member_id: "synthetic-account", api_key: "synthetic-key", api_secret: "synthetic-secret" };
+      const token = {
+        access_token: "synthetic-token",
+        refresh_token: "synthetic-refresh-token",
+        expires_in: 3600,
+      };
+      const account = { sub_member_id: "synthetic-account", api_key: "synthetic-key", api_secret: "synthetic-secret" };
+      const isTokenRequest = options.path.endsWith("/access_token") || options.path.endsWith("/refresh_token");
+      let payload = token;
+      if (!isTokenRequest) {
+        payload = options.path.includes("?") ? account : [{ sub_member_id: account.sub_member_id }];
+      }
       const request = new EventEmitter();
       request.setTimeout = () => {};
       request.write = () => {};
@@ -82,7 +90,7 @@ test("headless and manual callback files stay in BYBIT_CRED_DIR", (t) => {
   checkPrivate(callback.output_file);
 });
 
-test("loopback browser callback keeps the result inside the configured directory", async (t) => {
+test("loopback callback stays isolated and a later manual entry resumes the same session", async (t) => {
   const { credentials, env } = fixture(t);
   const proc = spawn(process.execPath, cliArgs(env), { env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => proc.kill());
@@ -107,6 +115,21 @@ test("loopback browser callback keeps the result inside the configured directory
   assert.equal(path.dirname(init.output_file), credentials);
   assert.equal(fs.existsSync(init.init_file), false);
   checkPrivate(init.output_file);
+
+  const original = fs.readFileSync(init.output_file, "utf8");
+  const manual = checked(run(env, "--manual-code", "synthetic-browser-code", "--init-file", init.init_file));
+  assert.equal(manual.already_handled, true);
+  assert.equal(manual.output_file, init.output_file);
+  assert.equal(fs.readFileSync(init.output_file, "utf8"), original);
+  assert.notEqual(run(env, "--manual-code", "other-code", "--init-file", init.init_file).status, 0);
+  const wrongEnv = run(env, "--manual-code", "synthetic-browser-code", "--init-file", init.init_file, "--env", "mainnet");
+  assert.notEqual(wrongEnv.status, 0);
+  assert.equal(fs.readFileSync(init.output_file, "utf8"), original);
+
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  assert.equal(checked(run(env, "--exchange", manual.output_file)).needs_sub_account_selection, true);
+  assert.equal(fs.existsSync(init.output_file), false);
+  assert.notEqual(run(env, "--manual-code", "synthetic-browser-code", "--init-file", init.init_file).status, 0);
 });
 
 test("explicit output, init and exchange paths are confined to the configured directory", (t) => {
@@ -159,13 +182,50 @@ test("platform defaults and explicit output still work without BYBIT_CRED_DIR", 
   assert.equal(checked(run(env, "--headless", "--output", output)).output_file, output);
 });
 
+test("manual retry resolves the exact custom callback path after init cleanup", (t) => {
+  const { credentials, env } = fixture(t);
+  const outputFile = path.join(credentials, "custom", "SESSION.JSON");
+  const auth = checked(run(env, "--headless", "--output", outputFile));
+  const args = ["--manual-code", "synthetic-code", "--init-file", auth.init_file];
+  assert.equal(checked(run(env, ...args)).output_file, outputFile);
+  assert.equal(fs.existsSync(auth.init_file), false);
+  const retry = checked(run(env, ...args));
+  assert.equal(retry.already_handled, true);
+  assert.equal(retry.output_file, outputFile);
+});
+
+test("quick auth reads and refreshes a legacy token symlink in the default directory", { skip: process.platform === "win32" }, (t) => {
+  const { root, home, env } = fixture(t, false);
+  const defaultDir = path.join(home, ".bybit");
+  fs.mkdirSync(defaultDir, { mode: 0o700 });
+  const linked = path.join(defaultDir, "oauth_token.json");
+  const backingFile = path.join(root, "legacy-token.json");
+  const token = {
+    env: "testnet", access_token: "old-synthetic-token", refresh_token: "old-synthetic-refresh",
+    created_at: Math.floor(Date.now() / 1000), expires_in: 3600,
+    "ai-account": { sub_member_id: "synthetic-account", api_key: "synthetic-key" },
+  };
+  fs.writeFileSync(backingFile, JSON.stringify(token), { mode: 0o600 });
+  fs.symlinkSync(backingFile, linked, "file");
+  assert.equal(checked(run(env, "--quick-auth", "--port", "65535")).status, "already_authorized");
+
+  token.created_at -= 7200;
+  fs.writeFileSync(backingFile, JSON.stringify(token));
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  const result = checked(run(env, "--quick-auth", "--port", "65535"));
+  assert.equal(result.status, "already_authorized");
+  assert.equal(result.refreshed, true);
+  assert.ok(fs.lstatSync(linked).isSymbolicLink());
+  assert.equal(JSON.parse(fs.readFileSync(backingFile, "utf8")).access_token, "synthetic-token");
+});
+
 test("exchange saves the token inside BYBIT_CRED_DIR and removes the consumed callback", (t) => {
   const { credentials, env } = fixture(t);
   env.BYBIT_TEST_OAUTH_RESPONSE = "1";
   const auth = checked(run(env, "--headless"));
   checked(run(env, "--manual-code", "synthetic-code", "--init-file", auth.init_file));
   const result = checked(run(env, "--exchange", auth.output_file));
-  assert.equal(result.step, "complete");
+  assert.equal(result.needs_sub_account_selection, true);
   assert.equal(result.credential_path, path.join(credentials, "oauth_token.json"));
   assert.equal(JSON.parse(fs.readFileSync(result.credential_path)).access_token, "synthetic-token");
   assert.equal(fs.existsSync(auth.output_file), false);
@@ -173,30 +233,49 @@ test("exchange saves the token inside BYBIT_CRED_DIR and removes the consumed ca
   checkPrivate(result.credential_path);
   env.BYBIT_TEST_OAUTH_RESPONSE = "0";
   const quick = checked(run(env, "--quick-auth"));
-  assert.equal(quick.status, "already_authorized");
+  assert.equal(quick.status, "needs_sub_account");
   assert.equal(path.dirname(quick.output_file), credentials);
   assert.equal(path.dirname(quick.init_file), credentials);
 
-  const saved = JSON.parse(fs.readFileSync(result.credential_path));
-  delete saved["ai-account"];
-  fs.writeFileSync(result.credential_path, JSON.stringify(saved));
-  const pending = checked(run(env, "--quick-auth"));
-  assert.equal(pending.status, "needs_sub_account");
   env.BYBIT_TEST_OAUTH_RESPONSE = "1";
-  assert.equal(checked(run(env, "--exchange", pending.output_file, "--sub-member-id", "synthetic-account")).step, "complete");
+  assert.equal(checked(run(env, "--reuse-token")).needs_sub_account_selection, true);
+  assert.equal(checked(run(env, "--exchange", auth.output_file, "--sub-member-id", "synthetic-account")).step, "complete");
+  env.BYBIT_TEST_OAUTH_RESPONSE = "0";
+  assert.equal(checked(run(env, "--quick-auth")).status, "already_authorized");
+});
+
+test("a new OAuth callback replaces a valid cached token for the same environment", (t) => {
+  const { credentials, env } = fixture(t);
+  const tokenFile = path.join(credentials, "oauth_token.json");
+  fs.writeFileSync(tokenFile, JSON.stringify({
+    env: "testnet", access_token: "old-synthetic-token",
+    created_at: Math.floor(Date.now() / 1000), expires_in: 3600,
+  }), { mode: 0o600 });
+
+  const auth = checked(run(env, "--headless"));
+  checked(run(env, "--manual-code", "synthetic-new-code", "--init-file", auth.init_file));
+  env.BYBIT_TEST_OAUTH_RESPONSE = "1";
+  assert.equal(checked(run(env, "--exchange", auth.output_file)).needs_sub_account_selection, true);
+  assert.equal(JSON.parse(fs.readFileSync(tokenFile, "utf8")).access_token, "synthetic-token");
+  assert.equal(fs.existsSync(auth.output_file), false);
+  assert.notEqual(run(env, "--exchange", auth.output_file).status, 0);
+  assert.equal(checked(run(env, "--reuse-token", "--sub-member-id", "synthetic-account")).step, "complete");
 });
 
 test("expired default session files are removed on the next invocation", (t) => {
   const { credentials, env } = fixture(t);
+  const auth = checked(run(env, "--headless"));
   const old = path.join(credentials, "oauth_callback_123_init.json");
   const unrelated = path.join(credentials, "saved-notes.json");
   fs.writeFileSync(old, "{}");
   fs.writeFileSync(unrelated, "{}");
   const expired = new Date(Date.now() - 60 * 60 * 1000);
+  fs.utimesSync(auth.init_file, expired, expired);
   fs.utimesSync(old, expired, expired);
   fs.utimesSync(unrelated, expired, expired);
   checked(run(env, "--headless"));
   assert.equal(fs.existsSync(old), false);
+  assert.equal(fs.existsSync(auth.init_file), false);
   assert.equal(fs.existsSync(unrelated), true);
 });
 

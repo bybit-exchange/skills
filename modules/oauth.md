@@ -11,7 +11,7 @@ This `.md` module relies on an executable companion at `<skill_dir>/modules/oaut
 **Pinned SHA256** (this is the SINGLE source of truth for what `oauth.js` content is accepted):
 
 ```
-oauth.js.sha256 = 6a607108abff9da11319bee6c729406d703951a7b80f94381abe8d8761516882
+oauth.js.sha256 = 239939d455630dfac47f8431a68e55d43b152fe1553bfd845ad13526ecf913c7
 oauth.js.url    = https://raw.githubusercontent.com/bybit-exchange/skills/v1.7.16/modules/oauth.js
 ```
 
@@ -104,7 +104,7 @@ export CRED_PATH=$(node -e "console.log(require('<skill_dir>/modules/oauth.js').
 
 Read the file at that path. If it exists and the token has not expired (`Math.floor(Date.now()/1000) - created_at < expires_in`), use it directly — no re-authorization needed.
 
-If a token exists but `ai-account` credentials are missing, run Quick Auth and keep the returned `output_file` for Step 6.
+If a valid token exists but `ai-account` credentials are missing, go to Step 6.
 
 ---
 
@@ -170,9 +170,9 @@ Write-Output '{"error":"timeout"}'
 ```bash
 node <skill_dir>/modules/oauth.js --manual-code "<user_provided_code>" --init-file "<init_file_path>" --env <resolved_env>
 ```
-If the command outputs `{"success": true, ...}` (with or without `"already_handled": true`), proceed to Step 5 (token exchange). `already_handled` means the local callback server already received the code — this is normal and not an error, just skip to Step 5.
+If the command outputs `{"success": true, ...}`, use the returned `output_file` for Step 5. `already_handled` means the same authorization code was already recorded for this session and environment.
 
-If the command outputs `{"error": ...}`, display the error to the user and offer to retry from Step 2. Common errors: `empty_code` (empty input), `init_file_not_found` (session expired — restart from Step 2), `invalid_init_file` (corrupted state).
+If the command returns an error, display it and offer to retry from Step 2. `init_file_not_found` means neither the initialization file nor a matching unconsumed callback is available. `init_environment_mismatch` means the command's environment differs from the one used to start the session.
 
 The link already contains the `code_challenge` and `code_challenge_method=S256` parameters for PKCE verification.
 
@@ -185,7 +185,7 @@ Once the polling command returns, parse the result:
   ```bash
   node <skill_dir>/modules/oauth.js --manual-code "<user_provided_code>" --init-file "<init_file_path>" --env <resolved_env>
   ```
-  Then proceed to Step 5.
+  Use the returned `output_file` for Step 5 when the command succeeds.
 
 The callback server rejects a state mismatch and keeps waiting for a valid callback. It writes an output file only when it has a code. If the user cancels authorization in the browser, start a new authorization session when they want to retry.
 
@@ -202,22 +202,22 @@ After validation, proceed to Step 5 (exchange token) immediately. After token ex
 node <skill_dir>/modules/oauth.js --exchange "$OAUTH_OUTPUT" --env <resolved_env>
 ```
 
-This handles token exchange + saves credentials atomically. If it outputs `needs_sub_account_selection: true`, proceed to Step 6.
+This exchanges the new callback even when a valid token is cached and saves the result atomically. If it outputs `needs_sub_account_selection: true`, present the returned list using Step 6.
 
 The helper validates the callback path, saves the credential file, and removes the consumed callback. If it reports an expired or missing session, retry with a new authorization flow.
 
 **Error handling:**
-- `retCode=0`: success, token saved. Proceed to Step 6.
+- `success: true`: the new token was saved. Handle the account list or any `ai_account_error` in Step 6.
 - `retCode=10001` (code expired/used): restart from OAuth Step 2 — do NOT retry with the same code.
 - `retCode=10003`: invalid client_id.
 - Other: display `retMsg`, offer to retry from Step 2.
 
 ## OAuth Step 6: Fetch AI sub-account credentials
 
-The same helper command fetches the available AI sub-accounts. If Quick Auth returned `needs_sub_account`, run the command with the `output_file` it returned. The helper reuses a valid saved token.
+When you already have an account list from Step 5, use it below. To fetch the list with a valid saved token, including when Quick Auth returns `needs_sub_account`, run:
 
 ```bash
-node <skill_dir>/modules/oauth.js --exchange "$OAUTH_OUTPUT" --env <resolved_env>
+node <skill_dir>/modules/oauth.js --reuse-token --env <resolved_env>
 ```
 
 **Response handling:**
@@ -257,7 +257,7 @@ The "Create new AI sub-account" option is shown **only when accounts.length < 5*
 Use the helper to fetch and save the selected sub-account credentials:
 
 ```bash
-node <skill_dir>/modules/oauth.js --exchange "$OAUTH_OUTPUT" --env <resolved_env> --sub-member-id <selected_id>
+node <skill_dir>/modules/oauth.js --reuse-token --env <resolved_env> --sub-member-id <selected_id>
 ```
 
 When the user explicitly chooses to create a sub-account and the list has fewer than five accounts, use `--is-create` in place of `--sub-member-id <selected_id>`.
@@ -351,7 +351,7 @@ curl.exe -s -X POST '<base_url>/oauth/v1/public/refresh_token' `
 
 ## OAuth: Switch AI sub-account
 
-If the user wants to switch sub-accounts, carry out the same flow as **OAuth Step 6 and Step 7** with the existing access_token (refresh first if expired). Run Quick Auth to get the session's `output_file` if needed. All error handling rules from Step 6 apply identically — including the `ret_code=20039` terminal rule, `retCode=33004` refresh-then-retry, `retCode=401/10001` re-auth, and the MANDATORY no-auto-select rule.
+If the user wants to switch sub-accounts, follow **OAuth Step 6 and Step 7** with the existing access token. Refresh it first if expired. The error handling and account selection rules in Step 6 apply.
 
 ## OAuth: Credential location
 
@@ -365,9 +365,9 @@ File contents include:
 - `access_token` — for calling OAuth-protected endpoints
 - `ai-account.api_key` + `ai-account.api_secret` — for calling Bybit Open API directly (used by Runtime Decision in Step 3)
 
-When `BYBIT_CRED_DIR` is set, the helper stores the token, initialization file, and callback file under that directory. It checks `--output`, `--init-file`, `--exchange`, and the callback path recorded in the initialization file against the configured directory. When the variable is unset, the default is `~/.bybit/` on macOS and Linux or `%APPDATA%\bybit\` on Windows.
+When `BYBIT_CRED_DIR` is set, the helper stores the token, initialization file, and callback file under that directory. It checks `--output`, `--init-file`, `--exchange`, and the callback path recorded in the initialization file against the configured directory. When the variable is unset, the default is `~/.bybit/` on macOS and Linux or `%APPDATA%\bybit\` on Windows. An existing token symlink to a regular file in a default-directory installation remains usable. The helper updates the linked file.
 
-The helper removes the initialization file after it records a callback and removes the callback after it saves the token. A browser timeout leaves time for manual entry. Temporary OAuth files expire after 15 minutes, and later invocations remove expired files with the default session names. Remove abandoned files at custom paths once their sessions end. Restart an unfinished authorization from an older version if its temporary files are outside the configured directory.
+The helper removes the initialization file after it records a callback. The callback still identifies the session for a repeated manual entry until token exchange consumes it or the session expires. A browser timeout leaves time for manual entry. Temporary OAuth files expire after 15 minutes, and later invocations remove expired files with the default session names. Remove abandoned files at custom paths once their sessions end. Restart an unfinished authorization from an older version if its temporary files are outside the configured directory.
 
 ## OAuth: Data Isolation (Cloud Environments)
 
