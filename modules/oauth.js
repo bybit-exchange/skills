@@ -22,6 +22,8 @@ const os = require("os");
 const net = require("net");
 
 const CLIENT_ID = "ai-agent";
+const TOKEN_FILE = "oauth_token.json";
+const TEMP_FILE_TTL_MS = 15 * 60 * 1000;
 
 const HOSTS = {
   mainnet: {
@@ -47,23 +49,152 @@ const HOSTS = {
   },
 };
 
-function getCredentialPath() {
-  const override = process.env.BYBIT_CRED_DIR;
-  if (override) return path.join(override, "oauth_token.json");
+function getCredentialDirectory() {
+  if (process.env.BYBIT_CRED_DIR) return path.resolve(process.env.BYBIT_CRED_DIR);
   if (process.platform === "win32") {
     const base = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
-    return path.join(base, "bybit", "oauth_token.json");
+    return path.join(base, "bybit");
   }
-  return path.join(os.homedir(), ".bybit", "oauth_token.json");
+  return path.join(os.homedir(), ".bybit");
+}
+
+function statIfPresent(file) {
+  try {
+    return fs.lstatSync(file);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+}
+
+function validateOAuthPath(file) {
+  const target = path.resolve(file);
+  if (!process.env.BYBIT_CRED_DIR) return target;
+
+  const root = getCredentialDirectory();
+  const relative = path.relative(root, target);
+  const parts = relative.split(path.sep);
+  if (!relative || parts[0] === ".." || path.isAbsolute(relative)) {
+    throw new Error("OAuth file must be inside BYBIT_CRED_DIR");
+  }
+  const rootStat = statIfPresent(root);
+  if (rootStat && !rootStat.isDirectory()) {
+    throw new Error("BYBIT_CRED_DIR must be a directory, not a symlink");
+  }
+  if (rootStat && process.geteuid &&
+      (rootStat.uid !== process.geteuid() || (rootStat.mode & 0o077) !== 0)) {
+    throw new Error("BYBIT_CRED_DIR must be owned by the current user and private (0700)");
+  }
+
+  // Check each component below the configured root before accessing the file.
+  let current = root;
+  for (const [index, part] of parts.entries()) {
+    // Windows treats alternate streams and trailing dots/spaces as aliases.
+    if (process.platform === "win32" && (/[:]/.test(part) || /[. ]$/.test(part))) {
+      throw new Error("Invalid OAuth file path component in BYBIT_CRED_DIR");
+    }
+    current = path.join(current, part);
+    const stat = statIfPresent(current);
+    if (!stat) continue;
+    if (stat.isSymbolicLink()) throw new Error("OAuth file path must not contain a symlink");
+    const isFile = index === parts.length - 1;
+    if (isFile ? !stat.isFile() || stat.nlink !== 1 : !stat.isDirectory()) {
+      throw new Error("OAuth file path must contain directories and a regular file");
+    }
+  }
+  return target;
+}
+
+function getCredentialPath() {
+  return validateOAuthPath(path.join(getCredentialDirectory(), TOKEN_FILE));
 }
 
 function getDefaultOutputPath() {
-  const suffix = `_${process.pid}`;
-  if (process.platform === "win32") {
-    const base = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
-    return path.join(base, "bybit", `oauth_callback${suffix}.json`);
+  return path.join(getCredentialDirectory(), `oauth_callback_${process.pid}_${crypto.randomUUID()}.json`);
+}
+
+function validateTemporaryPath(file) {
+  const target = validateOAuthPath(file);
+  if (path.basename(target).toLowerCase() === TOKEN_FILE) {
+    throw new Error("OAuth temporary files must be separate from oauth_token.json");
   }
-  return path.join(os.homedir(), ".bybit", `oauth_callback${suffix}.json`);
+  return target;
+}
+
+function readOAuthJson(file, temporary = false) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) |
+    (fs.constants.O_NONBLOCK || 0);
+  const fd = fs.openSync(validateOAuthPath(file), flags);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || (process.env.BYBIT_CRED_DIR && stat.nlink !== 1)) {
+      throw new Error("OAuth input must be a regular file");
+    }
+    if (temporary && Date.now() - stat.mtimeMs > TEMP_FILE_TTL_MS) {
+      throw new Error("OAuth session expired. Start authorization again.");
+    }
+    return JSON.parse(fs.readFileSync(fd, "utf8"));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function prepareOAuthFile(file) {
+  const target = validateOAuthPath(file);
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  return validateOAuthPath(target);
+}
+
+function writeTemporaryJson(file, data) {
+  const target = prepareOAuthFile(file);
+  try {
+    fs.writeFileSync(target, JSON.stringify(data), { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (err) {
+    if (err.code !== "EEXIST") throw err;
+    validateOAuthPath(target);
+    return false;
+  }
+}
+
+function saveCallback(file, data) {
+  if (writeTemporaryJson(file, data)) return true;
+  const existing = readOAuthJson(file, true);
+  if (!existing.code || existing.state !== data.state || existing.code_verifier !== data.code_verifier) {
+    throw new Error("OAuth callback file belongs to another session");
+  }
+  return false;
+}
+
+function removeTemporaryFile(file) {
+  try {
+    fs.unlinkSync(validateTemporaryPath(file));
+  } catch (err) {
+    if (err.code !== "ENOENT") process.stderr.write("Could not remove an OAuth temporary file.\n");
+  }
+}
+
+function cleanExpiredOAuthFiles() {
+  const root = getCredentialDirectory();
+  if (!statIfPresent(root)) return;
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    const isSession = /^oauth_callback_\d+(?:_[a-f0-9-]{36})?(?:_init)?\.json$/.test(entry.name);
+    const isTokenSave = /^oauth_token\.json\.[a-f0-9-]{36}\.tmp$/.test(entry.name);
+    if (!entry.isFile() || !(isSession || isTokenSave)) continue;
+    const file = path.join(root, entry.name);
+    const stat = statIfPresent(file);
+    if (stat?.isFile() && Date.now() - stat.mtimeMs > TEMP_FILE_TTL_MS) removeTemporaryFile(file);
+  }
+}
+
+function saveCredentials(file, data) {
+  const target = prepareOAuthFile(file);
+  const temporary = `${target}.${crypto.randomUUID()}.tmp`;
+  if (!writeTemporaryJson(temporary, data)) throw new Error("OAuth credential save file already exists");
+  try {
+    fs.renameSync(temporary, validateOAuthPath(target));
+  } finally {
+    removeTemporaryFile(temporary);
+  }
 }
 
 function generateCodeVerifier() {
@@ -150,13 +281,18 @@ function maskKey(key) {
 }
 
 function emitAndExit(initFile, result) {
-  fs.writeFileSync(initFile, JSON.stringify(result), { mode: 0o600 });
+  if (!writeTemporaryJson(initFile, result)) throw new Error("OAuth initialization file already exists");
   process.stdout.write(JSON.stringify(result) + "\n");
   process.exit(0);
 }
 
-function buildQuickResult(status, credPath, initFile, cred, extra) {
-  const result = { status, credential_path: credPath, init_file: initFile };
+function buildQuickResult(status, credPath, args, cred, extra) {
+  const result = {
+    status,
+    credential_path: credPath,
+    init_file: getInitFilePath(args.output),
+    output_file: args.output,
+  };
   if (status === "already_authorized") {
     result.sub_member_id = cred["ai-account"].sub_member_id;
     result.api_key_masked = maskKey(cred["ai-account"].api_key);
@@ -169,22 +305,20 @@ async function quickAuthMode(args) {
   const host = HOSTS[args.env];
   const initFile = getInitFilePath(args.output);
 
-  fs.mkdirSync(path.dirname(initFile), { recursive: true, mode: 0o700 });
-
   if (fs.existsSync(credPath)) {
     try {
-      const cred = JSON.parse(fs.readFileSync(credPath, "utf8"));
+      const cred = readOAuthJson(credPath);
       const now = Math.floor(Date.now() / 1000);
       const tokenValid = cred.access_token && cred.env === args.env &&
                           (now - cred.created_at) < cred.expires_in;
       const hasAiAccount = cred["ai-account"] && cred["ai-account"].api_key;
 
       if (tokenValid && hasAiAccount) {
-        emitAndExit(initFile, buildQuickResult("already_authorized", credPath, initFile, cred));
+        emitAndExit(initFile, buildQuickResult("already_authorized", credPath, args, cred));
       }
 
       if (tokenValid) {
-        emitAndExit(initFile, buildQuickResult("needs_sub_account", credPath, initFile, cred));
+        emitAndExit(initFile, buildQuickResult("needs_sub_account", credPath, args, cred));
       }
 
       if (cred.refresh_token && cred.env === args.env &&
@@ -201,10 +335,10 @@ async function quickAuthMode(args) {
             cred.created_at = Math.floor(Date.now() / 1000);
             cred.expires_in = t.expires_in || cred.expires_in || 86400;
             cred.refresh_token_expires_in = t.refresh_token_expires_in || cred.refresh_token_expires_in || 2592000;
-            fs.writeFileSync(credPath, JSON.stringify(cred, null, 2), { mode: 0o600 });
+            saveCredentials(credPath, cred);
 
             const status = hasAiAccount ? "already_authorized" : "needs_sub_account";
-            emitAndExit(initFile, buildQuickResult(status, credPath, initFile, cred, { refreshed: true }));
+            emitAndExit(initFile, buildQuickResult(status, credPath, args, cred, { refreshed: true }));
           }
         } catch (e) { /* refresh failed, fall through to new auth */ }
       }
@@ -223,7 +357,7 @@ async function exchangeAndSave(args) {
   let credential = null;
   if (fs.existsSync(credPath)) {
     try {
-      const existing = JSON.parse(fs.readFileSync(credPath, "utf8"));
+      const existing = readOAuthJson(credPath);
       const now = Math.floor(Date.now() / 1000);
       if (existing.access_token && existing.env === args.env &&
           (now - existing.created_at) < existing.expires_in) {
@@ -239,7 +373,7 @@ async function exchangeAndSave(args) {
       process.exit(1);
     }
 
-    const callback = JSON.parse(fs.readFileSync(callbackFile, "utf8"));
+    const callback = readOAuthJson(callbackFile, true);
     if (!callback.code || !callback.code_verifier) {
       process.stdout.write(JSON.stringify({ success: false, error: "invalid_callback", message: "Missing code or code_verifier in callback file" }) + "\n");
       process.exit(1);
@@ -271,9 +405,8 @@ async function exchangeAndSave(args) {
       created_at: Math.floor(Date.now() / 1000),
     };
 
-    fs.mkdirSync(path.dirname(credPath), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(credPath, JSON.stringify(credential, null, 2), { mode: 0o600 });
-    try { fs.unlinkSync(callbackFile); } catch (e) { /* best-effort cleanup */ }
+    saveCredentials(credPath, credential);
+    removeTemporaryFile(callbackFile);
   }
 
   // Step 2: Get AI sub-account credentials
@@ -339,7 +472,7 @@ async function exchangeAndSave(args) {
       api_key: aiAccount.api_key,
       api_secret: aiAccount.api_secret,
     };
-    fs.writeFileSync(credPath, JSON.stringify(credential, null, 2), { mode: 0o600 });
+    saveCredentials(credPath, credential);
     process.stdout.write(JSON.stringify({
       success: true,
       step: "complete",
@@ -389,6 +522,10 @@ function parseArgs() {
     process.stderr.write(`Unknown env: ${args.env}. Available: ${Object.keys(HOSTS).join(", ")}\n`);
     process.exit(1);
   }
+  args.output = validateTemporaryPath(args.output);
+  validateTemporaryPath(getInitFilePath(args.output));
+  if (args.initFile !== null) args.initFile = validateTemporaryPath(args.initFile);
+  if (args.exchange !== null) args.exchange = validateTemporaryPath(args.exchange);
   return args;
 }
 
@@ -430,8 +567,7 @@ async function headlessMode(args) {
   };
 
   const initFile = getInitFilePath(args.output);
-  fs.mkdirSync(path.dirname(initFile), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(initFile, JSON.stringify(initData), { mode: 0o600 });
+  if (!writeTemporaryJson(initFile, initData)) throw new Error("OAuth initialization file already exists");
 
   const { code_verifier: _cv, ...publicData } = initData;
   publicData.init_file = initFile;
@@ -452,7 +588,7 @@ async function manualCodeMode(args) {
     process.exit(1);
   }
 
-  const initData = JSON.parse(fs.readFileSync(initFile, "utf8"));
+  const initData = readOAuthJson(initFile, true);
   if (!initData.code_verifier) {
     process.stdout.write(JSON.stringify({ success: false, error: "invalid_init_file", message: "Missing code_verifier in init file" }) + "\n");
     process.exit(1);
@@ -465,17 +601,11 @@ async function manualCodeMode(args) {
     state: initData.state,
   };
 
-  const outputFile = initData.output_file || args.output;
-  fs.mkdirSync(path.dirname(outputFile), { recursive: true, mode: 0o700 });
-
-  if (fs.existsSync(outputFile)) {
-    process.stdout.write(JSON.stringify({ success: true, already_handled: true, message: "Callback already received by local server" }) + "\n");
-    process.exit(0);
-  }
-
-  fs.writeFileSync(outputFile, JSON.stringify(result), { mode: 0o600 });
-
-  process.stdout.write(JSON.stringify({ success: true, step: "code_saved", output_file: outputFile }) + "\n");
+  const outputFile = validateTemporaryPath(initData.output_file || args.output);
+  if (outputFile === initFile) throw new Error("OAuth callback must be separate from its initialization file");
+  const saved = saveCallback(outputFile, result);
+  removeTemporaryFile(initFile);
+  process.stdout.write(JSON.stringify({ success: true, ...(saved ? { step: "code_saved" } : { already_handled: true }), output_file: outputFile }) + "\n");
   process.exit(0);
 }
 
@@ -520,14 +650,12 @@ async function main(args) {
   };
 
   const initFile = getInitFilePath(args.output);
-  fs.mkdirSync(path.dirname(initFile), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(initFile, JSON.stringify(initData), { mode: 0o600 });
+  if (!writeTemporaryJson(initFile, initData)) throw new Error("OAuth initialization file already exists");
 
   const { code_verifier: _cv, ...publicInitData } = initData;
   publicInitData.init_file = initFile;
-  process.stdout.write(JSON.stringify(publicInitData) + "\n");
-
   if (!serverStarted) {
+    process.stdout.write(JSON.stringify(publicInitData) + "\n");
     process.exit(0);
   }
 
@@ -544,17 +672,11 @@ async function main(args) {
     const returnedState = parsed.searchParams.get("state");
 
     if (returnedState !== state) {
-      const errResult = { error: "state_mismatch" };
-      fs.writeFileSync(args.output, JSON.stringify(errResult), { mode: 0o600 });
-      process.stdout.write(JSON.stringify(errResult) + "\n");
       res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Authorization failed: state mismatch.");
+      return;
     } else if (code) {
-      if (fs.existsSync(args.output)) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end("Authorization already processed. You can close this page.");
-        setTimeout(() => { server.close(); process.exit(0); }, 500);
-      } else {
+      try {
         const result = {
           code: code,
           client_id: CLIENT_ID,
@@ -562,15 +684,20 @@ async function main(args) {
           redirect_uri: redirectUri,
           state: state,
         };
-        fs.writeFileSync(args.output, JSON.stringify(result), { mode: 0o600 });
+        const saved = fs.existsSync(initFile) && saveCallback(args.output, result);
+        removeTemporaryFile(initFile);
         process.stdout.write(JSON.stringify({ status: "ok", output_file: args.output }) + "\n");
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end("Authorization successful! You can close this page.");
+        res.end(saved ? "Authorization successful! You can close this page." :
+          "Authorization already processed. You can close this page.");
+      } catch {
+        process.stdout.write(JSON.stringify({ error: "callback_save_failed" }) + "\n");
+        res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Could not save the authorization result.");
       }
     } else {
-      const errResult = { error: parsed.searchParams.get("error") || "authorization_failed" };
-      fs.writeFileSync(args.output, JSON.stringify(errResult), { mode: 0o600 });
-      process.stdout.write(JSON.stringify(errResult) + "\n");
+      removeTemporaryFile(initFile);
+      process.stdout.write(JSON.stringify({ error: "authorization_failed" }) + "\n");
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Authorization failed.");
     }
@@ -581,37 +708,42 @@ async function main(args) {
     }, 500);
   });
 
-  server.listen(port, "127.0.0.1");
+  server.listen(port, "127.0.0.1", () => {
+    process.stdout.write(JSON.stringify(publicInitData) + "\n");
+  });
 
   const TIMEOUT_MS = 300000;
   setTimeout(() => {
-    if (fs.existsSync(args.output)) {
+    if (fs.existsSync(args.output) || !fs.existsSync(initFile)) {
       server.close();
       process.exit(0);
     }
     const errResult = { error: "timeout" };
-    fs.writeFileSync(args.output, JSON.stringify(errResult), { mode: 0o600 });
     process.stdout.write(JSON.stringify(errResult) + "\n");
     server.close();
     process.exit(1);
   }, TIMEOUT_MS);
 }
 
-if (require.main === module) {
+async function runCli() {
   const args = parseArgs();
-  let run;
+  getCredentialPath();
+  cleanExpiredOAuthFiles();
   if (args.exchange) {
-    run = exchangeAndSave(args);
+    await exchangeAndSave(args);
   } else if (args.quickAuth) {
-    run = quickAuthMode(args);
+    await quickAuthMode(args);
   } else if (args.headless) {
-    run = headlessMode(args);
+    await headlessMode(args);
   } else if (args.manualCode) {
-    run = manualCodeMode(args);
+    await manualCodeMode(args);
   } else {
-    run = main(args);
+    await main(args);
   }
-  run.catch((err) => {
+}
+
+if (require.main === module) {
+  runCli().catch((err) => {
     process.stderr.write(err.message + "\n");
     process.exit(1);
   });
