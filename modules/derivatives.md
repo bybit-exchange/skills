@@ -99,6 +99,8 @@ POST /v5/position/trading-stop
 
 > **Category confirmation**: When the user says "BTCUSDT", you must confirm whether they mean spot or derivatives — do not assume.
 
+> **Option limit prices**: When the user explicitly requests a single or batch place/amend operation, validate each supplied `price` against the applicable `priceFilter.tickSizeStep` range from `GET /v5/market/instruments-info` with `category=option` and the corresponding symbol. Apply the bounds and fallback described in `modules/market.md`. Preserve an omitted `price` for an IV-priced order or an amendment that only changes other fields. On order creation, an explicitly supplied `orderIv` takes priority over `price`. If the request uses an explicit limit price and that price cannot be validated, hold the write. Confirm the exact order before any Mainnet write.
+
 ---
 
 ## Scenario: Conditional Orders & Advanced Orders
@@ -144,6 +146,8 @@ POST /v5/position/trading-stop
 | Batch Place Order | `/v5/order/create-batch` | POST | category, request[] | — | per-order | spot, linear, inverse, option |
 | Batch Amend Order | `/v5/order/amend-batch` | POST | category, request[] | — | per-order | spot, linear, inverse, option |
 | Batch Cancel Order | `/v5/order/cancel-batch` | POST | category, request[] | — | per-order | spot, linear, inverse, option |
+
+> **`isPLP`** is an optional REST response boolean on `result.list` entries for `category=linear` in Get Open Orders and Order History. Report the value as returned and mark an omitted field as unreported. The REST schema describes `true` as an engine-reported PLP (Speed Bump) trigger, gives realtime orders a default of `false` when the flag is absent, and includes history without a stored flag under `false`. The public API guide describes the flag as protection applied at placement that stays fixed through amendments. Use the flag as recorded and avoid inferring whether an individual order experienced a delay.
 
 ### Position (authentication required)
 

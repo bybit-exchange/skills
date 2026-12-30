@@ -306,8 +306,9 @@ For borrowing, repayment, or collateral adjustment, first apply the compatibilit
 - `uid`: broker subaccount UID. If not provided, returns data for all subaccounts.
 - `limit`: `1`–`1000` (out of range → `3500402`). `cursor`: use `nextPageCursor` from the previous response, **URL-encoded**. An empty `nextPageCursor` means last page.
 - Requires an **exchange broker master account** (`3500403` otherwise). Data covers up to the past 1 month until T-1 (`3500406` if the range exceeds it); older data requires contacting your Relationship Manager.
-- `details[].earning` is the **total** commission and equals `baseFeeEarning + markupEarning`. Rebate amounts have trailing zeros stripped.
-- `totalEarningCat` groups totals by business type (`spot`, `derivatives`, `options`, `convert`, `total`) within the queried range; `total` is aggregated by coin across all types.
+- `result.details[].earning` is the **total** commission. It already includes `taxMarkupEarning`, so use `earning` as returned to avoid double-counting. Rebate amounts have trailing zeros stripped.
+- `result.details[].taxMarkupEarning` is an optional string for the amount collected for tax remittance on Options trades. The spec shows `"0.1"` in an `OPTIONS` detail and `"0"` in a `SPOT` detail. The schema defines no rule for when the field is omitted and no default value.
+- `result.totalEarningCat` groups totals by business type (`spot`, `derivatives`, `options`, `convert`, `total`) within the queried range. The aggregate entry schema defines `coin` and `earning`. The `total` bucket aggregates by coin across all types.
 - Error codes: `3500402` invalid `limit` · `3500403` not an exchange broker master account · `3500404` invalid cursor · `3500406` out of query time range · `3500407` `begin`/`end` not supplied as a pair.
 
 ---
