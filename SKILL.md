@@ -92,7 +92,7 @@ Use this only if AI Subaccount isn't available in your region or you need a non-
 3. Bind your IP address (makes the key permanent; otherwise expires in 3 months).
 4. Fund the (sub-)account with only the amount you're willing to risk in one bad day.
 
-**Read-only institutional query exception:** Use separate, locally configured main-account credentials for `GET /v5/ins/connection-limit` and `GET /v5/ins/liquidity/performance`. Prefer a read-only key for connection limits. Hourly liquidity performance requires an institutional main-account API Key with read permission. Select the institutional credential from a separate local profile for this request. The profile must identify the API key, its environment, and either an HMAC secret or an RSA private-key reference. If the profile is missing, ambiguous, or for the wrong environment, stop the query and guide the user to configure or select it locally. Use it only for the requested read-only query. Keep `BYBIT_API_*` and the OAuth credential file reserved for their existing trading setup. Never request the institutional secret in chat.
+**Read-only institutional query exception:** Use separate, locally configured main-account credentials for `GET /v5/ins/connection-limit` and `GET /v5/ins/liquidity/performance`. Prefer a read-only key for connection limits. Hourly liquidity performance requires an institutional main-account API Key with read permission. Follow [Institutional GET Requests](#institutional-get-requests) even if module loading fails. If the profile is missing, ambiguous, or for the wrong environment, stop the query and guide the user to configure or select it locally. Never request the institutional secret in chat.
 
 ### Step 2: Configure Credentials
 
@@ -378,7 +378,7 @@ All failure scenarios (auto-update, module loading, manifest fetch) follow this 
 |--------|-------|
 | `X-BAPI-API-KEY` | API Key |
 | `X-BAPI-TIMESTAMP` | Unix millisecond timestamp |
-| `X-BAPI-SIGN` | HMAC-SHA256 signature |
+| `X-BAPI-SIGN` | HMAC-SHA256 or RSA-SHA256 signature |
 | `X-BAPI-RECV-WINDOW` | `5000` |
 | `X-BAPI-SIGN-TYPE` | `2` for RSA-SHA256; omit or set `1` for HMAC-SHA256 |
 | `Content-Type` | `application/json` (POST) |
@@ -387,7 +387,7 @@ All failure scenarios (auto-update, module loading, manifest fetch) follow this 
 
 ### Signing Algorithm
 
-Bybit V5 supports two signing methods. Auto-select at runtime by env var (see Step 3).
+Bybit V5 supports two signing methods. Select the signer for each request using [Runtime Decision](#runtime-decision).
 
 | Sign Type | When to use | `X-BAPI-SIGN-TYPE` | Output encoding |
 |-----------|-------------|--------------------|-----------------|
@@ -401,10 +401,23 @@ Bybit V5 supports two signing methods. Auto-select at runtime by env var (see St
 
 The `jsonBody` used for signing MUST be **compact JSON** (no extra spaces/newlines), byte-identical to the request body. Example: `{"key":"value"}` not `{ "key": "value" }`.
 
-**HMAC-SHA256 signature:**
+**HMAC-SHA256 signature**
+
+Load this function in the shell before running the HMAC trading examples below. Node.js reads the locally configured secret from its environment and the exact signing bytes from stdin. Keep shell tracing disabled. If Node.js is unavailable, use a local HMAC implementation that reads the secret inside the signing process.
 
 ```bash
-SIGN=$(echo -n "$PARAM_STR" | openssl dgst -sha256 -hmac "$SECRET_KEY" | cut -d' ' -f2)
+bybit_hmac_sign() {
+  node -e '
+    const { createHmac } = require("node:crypto");
+    const { readFileSync } = require("node:fs");
+    const secret = process.env.BYBIT_API_SECRET;
+    if (!secret) {
+      process.stderr.write("Configure the HMAC secret locally.\n");
+      process.exit(1);
+    }
+    process.stdout.write(createHmac("sha256", secret).update(readFileSync(0)).digest("hex"));
+  '
+}
 ```
 
 **RSA-SHA256 signature (PKCS#1 v1.5 padding):**
@@ -419,6 +432,8 @@ SIGN=$(printf '%s' "$PARAM_STR" \
 
 ### Complete curl Examples
 
+These examples use Mainnet trading credentials. For Testnet, use a Testnet trading credential and replace `BASE_URL` with `https://api-testnet.bybit.com` before running either example. For institutional queries, use [Institutional GET Requests](#institutional-get-requests).
+
 > **Security**: When generating code for the user, ALWAYS use environment variable references (`$BYBIT_API_KEY`, `$BYBIT_API_SECRET`, `$BYBIT_API_PRIVATE_KEY_PATH`) — NEVER substitute actual values or file paths into code blocks, even if they are available in the session. This is security-critical.
 
 The only differences between HMAC and RSA requests are (a) the `X-BAPI-SIGN-TYPE: 2` header for RSA and (b) how `SIGN` is computed (base64 vs hex). `param_str`, timestamp, recvWindow, body, and other headers are identical.
@@ -427,14 +442,12 @@ The only differences between HMAC and RSA requests are (a) the `X-BAPI-SIGN-TYPE
 
 ```bash
 API_KEY="$BYBIT_API_KEY"
-SECRET_KEY="$BYBIT_API_SECRET"
 BASE_URL="https://api.bybit.com"
 RECV_WINDOW=5000
 TIMESTAMP=$(date +%s000)
 QUERY="category=linear&symbol=BTCUSDT"
 PARAM_STR="${TIMESTAMP}${API_KEY}${RECV_WINDOW}${QUERY}"
-SIGN=$(echo -n "$PARAM_STR" | openssl dgst -sha256 -hmac "$SECRET_KEY" | cut -d' ' -f2)
-
+SIGN=$(printf '%s' "$PARAM_STR" | bybit_hmac_sign) &&
 curl -s "${BASE_URL}/v5/position/list?${QUERY}" \
   -H "X-BAPI-API-KEY: ${API_KEY}" \
   -H "X-BAPI-TIMESTAMP: ${TIMESTAMP}" \
@@ -448,14 +461,12 @@ curl -s "${BASE_URL}/v5/position/list?${QUERY}" \
 
 ```bash
 API_KEY="$BYBIT_API_KEY"
-SECRET_KEY="$BYBIT_API_SECRET"
 BASE_URL="https://api.bybit.com"
 RECV_WINDOW=5000
 TIMESTAMP=$(date +%s000)
 BODY='{"category":"spot","symbol":"BTCUSDT","side":"Buy","orderType":"Market","qty":"500","marketUnit":"quoteCoin"}'
 PARAM_STR="${TIMESTAMP}${API_KEY}${RECV_WINDOW}${BODY}"
-SIGN=$(echo -n "$PARAM_STR" | openssl dgst -sha256 -hmac "$SECRET_KEY" | cut -d' ' -f2)
-
+SIGN=$(printf '%s' "$PARAM_STR" | bybit_hmac_sign) &&
 curl -s -X POST "${BASE_URL}/v5/order/create" \
   -H "Content-Type: application/json" \
   -H "X-BAPI-API-KEY: ${API_KEY}" \
@@ -484,9 +495,101 @@ curl -s -X POST "${BASE_URL}/v5/order/create" \
 
 Everything else — `param_str`, timestamp, recvWindow, body, other headers — is identical to the HMAC version.
 
+### Institutional GET Requests
+
+Use this example with Node.js 18 or newer. Load these variables together from one trusted local profile into a process scoped to this request. Leave the unused signer variable unset and keep the trading and OAuth credential configuration separate.
+
+- `BYBIT_INSTITUTIONAL_ENV`: `mainnet` or `testnet`.
+- `BYBIT_INSTITUTIONAL_API_KEY`: institutional main-account API key with read permission.
+- Set exactly one of `BYBIT_INSTITUTIONAL_API_SECRET` for HMAC or `BYBIT_INSTITUTIONAL_API_PRIVATE_KEY_PATH` for RSA. Use an absolute path for the locally stored RSA key.
+
+Set `REQUESTED_ENV` to the environment selected for the request. Use the path and empty argument array below for connection limits. For hourly liquidity, replace the first two lines with `REQUEST_PATH=/v5/ins/liquidity/performance` and `QUERY_ARGS=("$TARGET_ID" "$DATE_HOUR")` using the target ID and validated UTC hour. Keep shell tracing and request-header logging disabled.
+
+```bash
+REQUEST_PATH=/v5/ins/connection-limit
+QUERY_ARGS=()
+node - "$REQUESTED_ENV" "$REQUEST_PATH" "${QUERY_ARGS[@]}" <<'NODE'
+const { createHmac, createPrivateKey, sign } = require("node:crypto");
+const { readFileSync } = require("node:fs");
+
+async function main() {
+  const [requestedEnv, path, ...parameters] = process.argv.slice(2);
+  const hosts = new Map([
+    ["mainnet", "https://api.bybit.com"],
+    ["testnet", "https://api-testnet.bybit.com"],
+  ]);
+  const profileEnv = process.env.BYBIT_INSTITUTIONAL_ENV;
+  const apiKey = process.env.BYBIT_INSTITUTIONAL_API_KEY;
+  const secret = process.env.BYBIT_INSTITUTIONAL_API_SECRET;
+  const privateKeyPath = process.env.BYBIT_INSTITUTIONAL_API_PRIVATE_KEY_PATH;
+
+  if (!hosts.has(requestedEnv) || profileEnv !== requestedEnv) {
+    throw new Error("Select an institutional profile for the requested environment.");
+  }
+  if (!apiKey?.trim() || Boolean(secret) === Boolean(privateKeyPath)) {
+    throw new Error("Configure the institutional API key and exactly one signing method locally.");
+  }
+
+  const url = new URL(hosts.get(profileEnv));
+  if (path === "/v5/ins/connection-limit" && parameters.length === 0) {
+    url.pathname = path;
+  } else if (path === "/v5/ins/liquidity/performance" && parameters.length === 2) {
+    const [targetId, dateHour] = parameters;
+    const hour = new Date(dateHour + "Z");
+    if (!targetId.trim() || [...targetId].length > 128 || !Number.isFinite(hour.getTime()) ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:00:00$/.test(dateHour) || hour.toISOString().slice(0, 19) !== dateHour) {
+      throw new Error("Provide an assessment target ID and a valid UTC hour.");
+    }
+    url.pathname = path;
+    url.searchParams.set("targetId", targetId);
+    url.searchParams.set("dateHour", dateHour);
+  } else {
+    throw new Error("Select a supported institutional query and its documented parameters.");
+  }
+
+  const timestamp = String(Date.now());
+  const recvWindow = "5000";
+  const signingInput = timestamp + apiKey + recvWindow + url.search.slice(1);
+  const headers = {
+    "X-BAPI-API-KEY": apiKey,
+    "X-BAPI-TIMESTAMP": timestamp,
+    "X-BAPI-RECV-WINDOW": recvWindow,
+    "User-Agent": "bybit-skill/1.7.17",
+    "X-Referer": "bybit-skill",
+  };
+  if (privateKeyPath) {
+    try {
+      const key = createPrivateKey(readFileSync(privateKeyPath));
+      if (key.asymmetricKeyType !== "rsa") throw new Error();
+      headers["X-BAPI-SIGN"] = sign("sha256", Buffer.from(signingInput), key).toString("base64");
+      headers["X-BAPI-SIGN-TYPE"] = "2";
+    } catch {
+      throw new Error("Could not sign with the institutional RSA key.");
+    }
+  } else {
+    headers["X-BAPI-SIGN"] = createHmac("sha256", secret).update(signingInput).digest("hex");
+  }
+
+  const response = await fetch(url, {
+    method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(15_000),
+  }).catch(() => { throw new Error("Institutional GET failed for the selected Bybit environment."); });
+  if (!response.ok) throw new Error("Institutional GET returned HTTP " + response.status + ".");
+  const data = await response.json().catch(() => { throw new Error("Institutional GET returned invalid JSON."); });
+  process.stdout.write(JSON.stringify(data) + "\n");
+}
+
+main().catch(error => {
+  process.stderr.write(error.message + "\n");
+  process.exitCode = 1;
+});
+NODE
+```
+
+Check `retCode` before reading `result`. If a retry is appropriate, keep the same institutional profile and environment.
+
 ### Runtime Decision
 
-For the institutional connection-limit and hourly liquidity queries, use the separate credentials described in the read-only institutional exception above.
+For institutional connection limits and hourly liquidity, use [Institutional GET Requests](#institutional-get-requests). Take the API key, signer, and environment from the same institutional profile.
 
 For other authenticated calls, inspect env vars in this order:
 

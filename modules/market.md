@@ -53,7 +53,7 @@ Use the exact option symbol and check `retCode`. Read the instrument's current `
 
 User might say: "Show our institutional WebSocket connection limits", "How many Spot SBE connections are in use?"
 
-Use a signed **main-account API Key** and the V5 GET signing flow with an empty query string:
+Use a signed **main-account API Key** with the **Institutional GET Requests** instructions in `SKILL.md`. Sign an empty query string:
 ```
 GET /v5/ins/connection-limit
 ```
@@ -73,7 +73,7 @@ GET /v5/ins/liquidity/performance?targetId=<targetId>&dateHour=<YYYY-MM-DD>T00:0
 
 As with connection limits, sign locally for the selected environment using separate credentials. This query requires an institutional main-account API Key with read permission. Use it only for the requested read-only query and keep the session's subaccount trading credentials and OAuth account unchanged. If the required key is unavailable, stop the query and guide the user to configure it locally. Keep secrets out of chat and logs.
 
-Use V5 GET signing with the exact encoded query string sent in the request. Send only `targetId` and `dateHour`, with no request body. The authenticated account determines the institution. Check `retCode` before reading `result.list` and report the available rows for the requested UTC hour. This read-only query needs no prerequisite write operation.
+Use the **Institutional GET Requests** instructions in `SKILL.md` to sign the exact encoded query string for the selected environment. Send only `targetId` and `dateHour`, with no request body. The authenticated account determines the institution. Check `retCode` before reading `result.list` and report the available rows for the requested UTC hour. This read-only query needs no prerequisite write operation.
 
 ---
 
