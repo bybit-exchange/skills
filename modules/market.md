@@ -37,8 +37,9 @@ Use the returned base coins instead of a hard-coded list. Check `hasSymbol=1` be
 
 **Check a TradFi split or dividend**
 ```
-GET /v5/market/corporate-action?category=option&baseCoin=AAPL
+GET /v5/market/corporate-action?baseCoin=AAPL
 ```
+Include `category` only when the user specifies a product category (`option`, `linear`, or `inverse`).
 For a question like "When does the AAPL split take effect?", check `retCode` first, then report the matching action's status, effective time in UTC, and split factor or dividend schedule. Use `result.nextPageCursor` to continue when more records are needed.
 
 **Check an option limit price**

@@ -99,7 +99,16 @@ POST /v5/position/trading-stop
 
 > **Category confirmation**: When the user says "BTCUSDT", you must confirm whether they mean spot or derivatives — do not assume.
 
-> **Option limit prices**: When the user explicitly requests a single or batch place/amend operation, validate each supplied `price` against the applicable `priceFilter.tickSizeStep` range from `GET /v5/market/instruments-info` with `category=option` and the corresponding symbol. Apply the bounds and fallback described in `modules/market.md`. Preserve an omitted `price` for an IV-priced order or an amendment that only changes other fields. On order creation, an explicitly supplied `orderIv` takes priority over `price`. If the request uses an explicit limit price and that price cannot be validated, hold the write. Confirm the exact order before any Mainnet write.
+> **Option limit prices**
+>
+> For an explicitly requested option create or amend, apply the pricing rules to the single order or to each item in the batch's `request[]`.
+>
+> - **Create.** Determine the pricing mode before checking `price`. An order with `orderType=Market` has no effective explicit limit price. For `orderType=Limit`, a supplied `orderIv` takes precedence over `price`. Preserve an omitted `price` on IV-priced orders. Check `price` only when it sets the order's limit price.
+> - **Amend.** Check `price` only when the amendment changes the effective explicit limit price. Keep `price` omitted when the user changes only IV, quantity, or other fields. When both `price` and `orderIv` are supplied, use the amend endpoint's rules to determine which pricing change takes effect. If the endpoint leaves precedence unspecified, clarify which pricing field the user intends to change before proceeding.
+>
+> Validate each effective limit price identified above against the applicable `priceFilter.tickSizeStep` tier from `GET /v5/market/instruments-info` with `category=option` and that order's symbol. Apply the bounds and fallback in `modules/market.md`. Hold the write if any effective limit price fails validation or cannot be validated.
+>
+> Follow the normal Mainnet confirmation flow in `SKILL.md` for the exact order or batch. Run the price check after `CONFIRM` on Mainnet and before sending the request in either environment.
 
 ---
 
