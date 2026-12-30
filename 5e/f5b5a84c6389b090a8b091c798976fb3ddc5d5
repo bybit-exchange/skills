@@ -1,0 +1,23 @@
+SKILL.md
+  s_f4ae37ddb2008c::t_8367e4c1eed1a9 406,409-458,538,628-697,968
+modules/derivatives.md
+  s_f4ae37ddb2008c::t_74a4130eb8a675 102-111
+modules/market.md
+  s_f4ae37ddb2008c::t_3b6eb961342f91 40,42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2-bit.2+419f699",
+  "base_commit_sha": "5ef5b5a84c6389b090a8b091c798976fb3ddc5d5",
+  "prompts": {},
+  "sessions": {
+    "s_f4ae37ddb2008c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7c1-7520-7b01-a317-798fb9bf30af",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "paul.yang <paul.yang@bybit.com>"
+    }
+  }
+}
