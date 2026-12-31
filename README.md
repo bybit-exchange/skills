@@ -2,7 +2,7 @@
 
 Trade on Bybit using natural language. Tell any AI assistant one sentence, and it can execute trades, check markets, manage positions, and more — zero installation required.
 
-**Version:** 1.7.16 | **License:** MIT
+**Version:** 1.7.17 | **License:** MIT
 
 ## How It Works
 

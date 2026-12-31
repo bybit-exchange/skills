@@ -1,6 +1,6 @@
 # Module: Spot Trading
 
-> This module is loaded on-demand by the Bybit Trading Skill. Authentication required.
+> This module is loaded on-demand by the Bybit Trading Skill. Trading requires authentication.
 
 ## Scenario: Spot Trading
 
@@ -75,6 +75,33 @@ POST /v5/order/cancel
 | Flexible Available Inventory | `/v5/spot-margin-trade/flexible-available-inventory` | GET | currency | — | spot |
 | Position Tiers | `/v5/spot-margin-trade/position-tiers` | GET | — | — | spot |
 | Repayable Amount | `/v5/spot-margin-trade/repayment-available-amount` | GET | — | — | spot |
+
+### Spot Margin (public, no API key required)
+
+| Endpoint | Path | Method | Required Params | Optional Params | Categories |
+|----------|------|--------|----------------|-----------------|------------|
+| Get Isolated Collateral Ratio | `/v5/spot-margin-trade/isolatedCollateral` | GET | — | currency | spot |
+| Get Isolated Position Tiers | `/v5/spot-margin-trade/isolatedMarginTier` | GET | — | symbol | spot |
+
+**UTA isolated spot margin**
+
+Use these two public queries for isolated margin configuration. Isolated collateral ratios are keyed by currency and isolated position tiers by trading pair.
+
+- **Get Isolated Collateral Ratio** returns the effective ratio for each enabled margin currency with an isolated ratio configured for the current site. Omit `currency` or pass an empty string to get all qualifying currencies. A non-empty `currency` is uppercased before exact matching, so `eth` matches `ETH`. Each `result.list` entry has `currency` (string) and `collateralRatio` (decimal string). A configured zero is returned as `"0"`. Entries are sorted by configured clearing order, then by currency name.
+- **Get Isolated Position Tiers** returns the effective tiers for trading pairs configured for the current site. Omit `symbol` or pass an empty string to get all configured pairs. A non-empty `symbol` is matched exactly and is case-sensitive, so use `BTCUSDT` for that pair. Each `result.list` entry has `symbol` (string) and `positionTiersRatioList` (array). Pairs are sorted by symbol in ascending order and tiers by numeric tier number in ascending order.
+
+**Isolated position tier fields**
+
+| Field | Description |
+|-------|-------------|
+| `tier` | Position tier number as a string |
+| `baseAssetBorrowLimit` | Cumulative base asset borrow limit as a decimal string |
+| `quoteAssetBorrowLimit` | Cumulative quote asset borrow limit as a decimal string |
+| `positionMMR` | Maintenance margin ratio as a decimal string using the configured precision |
+| `positionIMR` | Initial margin ratio as a decimal string using the configured precision |
+| `maxLeverage` | Maximum borrowing leverage for the tier as a string |
+
+Both isolated endpoints return five required fields on HTTP 200. Check `retCode` (integer) for the outcome. `retMsg` is a string, `retExtInfo` is a JSON-encoded string such as `"{}"`, and `time` is the server timestamp in milliseconds (int64). With `retCode=0`, `result` is an object containing `list`, and an unmatched filter returns `{"list":[]}`. On an application error, `result` is the string `"{}"`.
 
 ## Enums
 
